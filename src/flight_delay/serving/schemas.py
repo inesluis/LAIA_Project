@@ -1,7 +1,7 @@
 # Schemas de entrada e saída dos endpoints /classify e /labels
 
-# nota: os nomes seguem a especificação do leaderboard (36 campos). Por agora só estão
-# declarados 8; os restantes são ignorados até se ligar o modelo real.
+# nota: os nomes seguem a especificação do leaderboard (36 campos). Só estão declarados
+# os que a API usa; os restantes são ignorados.
 # final version tem de seguir o data contract do pedro
 
 from datetime import date
@@ -25,6 +25,21 @@ class FlightRecord(BaseModel): # um voo, com atributos disponíveis antes da par
     CRS_ARR_TIME: Optional[int] = Field(..., ge=0, le=2400)
     CRS_ELAPSED_TIME: Optional[float] = None # se o modelo do cura souber lidar com missing data
     DISTANCE: Optional[float] = Field(..., gt=0)
+
+    # usados pelo modelo. Opcionais para os pedidos só com os 8 campos acima
+    # (smoke tests do CI e do deploy) continuarem a ser aceites.
+    YEAR: Optional[int] = None
+    QUARTER: Optional[int] = None
+    MONTH: Optional[int] = None
+    DAY_OF_MONTH: Optional[int] = None
+    DAY_OF_WEEK: Optional[int] = None
+    ORIGIN_AIRPORT_ID: Optional[int] = None
+    ORIGIN_CITY_MARKET_ID: Optional[int] = None
+    ORIGIN_STATE_FIPS: Optional[int] = None
+    DEST_AIRPORT_ID: Optional[int] = None
+    DEST_CITY_MARKET_ID: Optional[int] = None
+    DEST_STATE_FIPS: Optional[int] = None
+    DISTANCE_GROUP: Optional[int] = None
 # outra opção é ter um flightrecord gerado a partir de um ficheiro (util para mim, A e B) ver vantagens e desvantagens de cada abordagem.
 
 """
