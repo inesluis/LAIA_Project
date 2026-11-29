@@ -4,6 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from .features import build_features
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
 
@@ -41,10 +42,11 @@ def classify(req: ClassifyRequest):
     df = pd.DataFrame([r.model_dump() for r in req.instances])
 
     try:
-        preds = [str(p) for p in state["model"].predict(df)]
+        preds = [str(p) for p in state["model"].predict(build_features(df))]
         preds = [NUMERIC_TO_LABEL.get(p, p) for p in preds]
     except Exception:
-        # nunca expor o traceback ao cliente.
+        # nunca expor o traceback ao cliente, mas registá-lo no "docker logs".
+        logger.exception("erro na inferência request_id=%s", req.request_id)
         raise HTTPException(status_code=500, detail="Erro interno na inferência.")
 
     if len(preds) != len(req.instances) or not set(preds) <= VALID_LABELS:
