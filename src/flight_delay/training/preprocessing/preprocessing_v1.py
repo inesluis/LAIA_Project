@@ -41,12 +41,19 @@ CATEGORICAL_FEATURES: List[str] = [
 TARGET_COLUMN: str = 'TARGET'
 
 
-def load_dataset(csv_path: Path | str) -> pd.DataFrame:
-    """Carrega o ficheiro CSV a partir do caminho indicado."""
-    path = Path(csv_path)
+def load_dataset(path: Path | str, columns: list[str] | None = None) -> pd.DataFrame:
+    """Carrega o dataset a partir de um ficheiro CSV ou Parquet."""
+    path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Ficheiro não encontrado: {path.resolve()}")
-    return pd.read_csv(path)
+
+    suffix = path.suffix.lower()
+    if suffix == ".parquet":
+        return pd.read_parquet(path, columns=columns)
+    if suffix == ".csv":
+        return pd.read_csv(path, usecols=columns)
+
+    raise ValueError(f"Formato não suportado: {suffix} (usa .csv ou .parquet)")
 
 
 def upper_columns_names(df: pd.DataFrame) -> pd.DataFrame:
@@ -89,7 +96,7 @@ def clean_flight_data(df: pd.DataFrame) -> pd.DataFrame:
     cleaned_df = df[df["CRSELAPSEDTIME"] > 0].copy()
     cleaned_df = cleaned_df[cleaned_df['CANCELLED']!=1]
     cleaned_df = cleaned_df[cleaned_df['DIVERTED']!=1]
-    cleaned_df.drop(columns=['CANCELLED','DIVERTED'],inplace=True)
+    cleaned_df.drop(columns=['CANCELLED','DIVERTED'],inplace=True,errors='ignore')
     cleaned_df.reset_index(drop=True, inplace=True)
     return cleaned_df
 
@@ -137,7 +144,10 @@ def prepare_data(df: pd.DataFrame,treino:bool=True) -> pd.DataFrame:
     """
     if treino:
         df_prepared = add_target(df)
-    df_prepared = upper_columns_names(df_prepared)
+        df_prepared = upper_columns_names(df_prepared)
+    else:
+        df_prepared = upper_columns_names(df)
+    
     df_prepared = clean_flight_data(df_prepared)
     df_prepared = type_transformation(df_prepared)
     df_prepared = data_engineering(df_prepared)
