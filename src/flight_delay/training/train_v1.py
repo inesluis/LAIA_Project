@@ -142,7 +142,7 @@ def setup_mlflow() -> None:
 
 def load_params() -> dict:
     # Relativo ao script, e não à pasta de onde o script é corrido
-    with open(BASE_DIR / best_params_file, "r") as f:
+    with open(BASE_DIR / "best_params" / best_params_file, "r") as f:
         return json.load(f)
 
 

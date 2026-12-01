@@ -19,7 +19,7 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
-from preprocessing.preprocessing_v3 import (
+from preprocessing.preprocessing_v4 import (
     build_preprocessor,
     load_dataset,
     prepare_data,
@@ -48,7 +48,7 @@ TRAIN_VERSION = version_from_filename(__file__)
 PREPROCESSING_VERSION = version_from_filename(inspect.getfile(build_preprocessor))
 
 # Definir o nome do ficheiro de best_params
-best_params_file = "best_params_v2.json"
+best_params_file = "best_params_v4.json"
 
 # ---------------------------------------------------------------------
 # MLFLOW
@@ -147,7 +147,7 @@ def setup_mlflow() -> None:
 
 def load_params() -> dict:
     # Relativo ao script, e não à pasta de onde o script é corrido
-    with open(BASE_DIR / best_params_file, "r") as f:
+    with open(BASE_DIR / "best_params" / best_params_file, "r") as f:
         return json.load(f)
 
 
@@ -205,9 +205,14 @@ def train(df, best_params: dict, dataset_name: str):
     # O split já criou cópias (X_train/X_test); o df preparado completo deixa de ser preciso
     del df_prepared
 
+    # O smooth é do TargetEncoder (pré-processador); o resto é do XGBoost.
+    # Sem smooth no JSON (ex.: parâmetros de uma versão sem TargetEncoder) usa-se o 'auto'.
+    smooth = best_params.get("smooth", "auto")
+    xgb_params = {k: v for k, v in best_params.items() if k != "smooth"}
+
     # modelo
     model = XGBClassifier(
-        **best_params,
+        **xgb_params,
         random_state=42,
         device="cpu",
         tree_method="hist",
@@ -218,14 +223,14 @@ def train(df, best_params: dict, dataset_name: str):
     # pipeline completo
     pipeline = Pipeline(
         [
-            ("preprocessor", build_preprocessor()),
+            ("preprocessor", build_preprocessor(smooth=smooth)),
             ("classifier", model),
         ]
     )
 
     # Se houver uma exceção dentro do "with", o MLflow marca o run como FAILED
     # automaticamente ao sair do bloco.
-    with mlflow.start_run(run_name="xgb_v3"):
+    with mlflow.start_run(run_name=f"xgb_{TRAIN_VERSION}"):
         try:
             # treino
             pipeline.fit(X_train, y_train)
@@ -281,7 +286,7 @@ def train(df, best_params: dict, dataset_name: str):
             mlflow.sklearn.log_model(
                 sk_model=pipeline,
                 name="pipeline",
-                registered_model_name="xgboost_v3",
+                registered_model_name=f"xgboost_{TRAIN_VERSION}",
                 signature=signature,
                 input_example=X_train.head(3),
             )

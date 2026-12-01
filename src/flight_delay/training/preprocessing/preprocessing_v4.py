@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer, StandardScaler, OrdinalEncoder
+from sklearn.model_selection import StratifiedKFold
+from sklearn.preprocessing import FunctionTransformer, StandardScaler, OrdinalEncoder, TargetEncoder
 from functools import lru_cache
 import airportsdata
 
@@ -40,6 +41,11 @@ CATEGORICAL_FEATURES: List[str] = [
     'ORIGINSTATEFIPS',
     'DESTSTATEFIPS'
 ]
+
+# Como cada coluna categórica é codificada (ver build_preprocessor).
+# v4: TargetEncoder em todas (a v3 usava OrdinalEncoder em todas).
+ORDINAL_FEATURES: List[str] = []
+TARGET_ENCODED_FEATURES: List[str] = list(CATEGORICAL_FEATURES)
 
 TARGET_COLUMN: str = 'TARGET'
 DELAY_COLUMN: str = 'ARRDELAY'
@@ -422,38 +428,60 @@ def prepare_data(df: pd.DataFrame,treino:bool=True) -> pd.DataFrame:
     
     return df_prepared
 
+def _to_float32() -> FunctionTransformer:
+    """
+    Passo que converte para float32 mantendo os nomes das colunas.
+    Usa-se pd.DataFrame.astype (e não uma função deste módulo) para o pipeline guardado no
+    MLflow não depender deste ficheiro na serving (esta função só constrói o objeto).
+    """
+    return FunctionTransformer(
+        pd.DataFrame.astype,
+        kw_args={'dtype': 'float32'},
+        feature_names_out='one-to-one',  # não cria nem remove colunas: nomes de saída = nomes de entrada
+    )
+
+
 def build_preprocessor(
     numeric_cols: Optional[List[str]] = None,
-    categorical_cols: Optional[List[str]] = None
+    ordinal_cols: Optional[List[str]] = None,
+    target_cols: Optional[List[str]] = None,
+    smooth: float | str = 'auto',
 ) -> ColumnTransformer:
     """
     Constrói o ColumnTransformer do Scikit-Learn:
       - StandardScaler para atributos contínuos.
-      - OrdinalEncoder com tolerância a categorias não vistas (-1) para atributos categóricos.
+      - OrdinalEncoder com tolerância a categorias não vistas (-1) para ORDINAL_FEATURES.
+      - TargetEncoder multiclasse para TARGET_ENCODED_FEATURES: cada coluna dá 3 colunas,
+        P(classe | categoria) para as classes 0/1/2, com smoothing para a média global
+        (categorias raras) e cross-fitting no fit_transform (evita fuga do target).
+        Categorias não vistas recebem a média global.
+    smooth: 'auto' (empirical Bayes) ou um valor fixo; é otimizado no finetune.
+    O TargetEncoder precisa do y: chamar fit/fit_transform(X, y).
     """
     num_cols = numeric_cols if numeric_cols is not None else NUMERIC_FEATURES
-    cat_cols = categorical_cols if categorical_cols is not None else CATEGORICAL_FEATURES
+    ord_cols = ordinal_cols if ordinal_cols is not None else ORDINAL_FEATURES
+    tgt_cols = target_cols if target_cols is not None else TARGET_ENCODED_FEATURES
 
     # Tudo em float32 (metade da memória do float64; o XGBoost converte para float32 na mesma).
     # As numéricas misturam int64 e float, o que faria o StandardScaler devolver float64;
-    # convertendo antes, o scaler mantém float32. Usa-se pd.DataFrame.astype (e não uma função
-    # deste módulo) para o pipeline guardado no MLflow não depender deste ficheiro na serving.
-    numeric_pipeline = make_pipeline(
-        FunctionTransformer(
-            pd.DataFrame.astype,
-            kw_args={'dtype': 'float32'},
-            feature_names_out='one-to-one',
-        ),
-        StandardScaler(),
-    )
+    # convertendo antes, o scaler mantém float32. O TargetEncoder devolve float64, por isso
+    # converte-se depois dele.
+    transformers = [('num', make_pipeline(_to_float32(), StandardScaler()), num_cols)]
+    if ord_cols:
+        transformers.append(
+            ('ord', OrdinalEncoder(handle_unknown='use_encoded_value', unknown_value=-1,
+                                   dtype=np.float32), ord_cols)
+        )
+    if tgt_cols:
+        transformers.append(
+            ('target', make_pipeline(
+                # cv: folds do cross-fitting interno (estratificados, baralhados, reprodutíveis)
+                TargetEncoder(target_type='multiclass', smooth=smooth,
+                              cv=StratifiedKFold(n_splits=5, shuffle=True, random_state=42)),
+                _to_float32(),
+            ), tgt_cols)
+        )
 
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ('num', numeric_pipeline, num_cols),
-            ('cat', OrdinalEncoder(handle_unknown='use_encoded_value', unknown_value=-1,
-                                   dtype=np.float32), cat_cols)
-        ],
-        remainder='drop'
-    )
+    preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
     preprocessor.set_output(transform="pandas")
     return preprocessor

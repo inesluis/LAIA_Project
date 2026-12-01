@@ -1,10 +1,11 @@
 """
 finetune_v4.py
 
-Otimização de hiperparâmetros do XGBoost (Optuna + TimeSeriesSplit) com o pré-processamento v2.
-No fim, os melhores parâmetros são guardados em best_params_v2.json, que o train_v2.py lê.
+Otimização de hiperparâmetros do XGBoost (Optuna + TimeSeriesSplit) com o pré-processamento v4.
+Também otimiza o smooth do TargetEncoder.
+No fim, os melhores parâmetros são guardados em best_params_v4.json, que o train_v4.py lê.
 
-Correr a partir de qualquer pasta com:  python src/flight_delay/training/finetune_v2.py
+Correr a partir de qualquer pasta com:  python src/flight_delay/training/finetuning/finetune_v4.py
 Variáveis de ambiente opcionais:
   DATA_PATH   caminho do dataset (por omissão <raiz>/data/dataset_completo.v2.parquet)
   XGB_DEVICE  'cuda' (omissão) ou 'cpu'
@@ -22,6 +23,7 @@ import gc
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -32,7 +34,13 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import TimeSeriesSplit
 from xgboost import XGBClassifier
 
-from preprocessing.preprocessing_v2 import (
+BASE_DIR = Path(__file__).resolve().parent      # .../training/finetuning
+TRAINING_DIR = BASE_DIR.parent                   # .../training
+REPO_ROOT = TRAINING_DIR.parents[2]
+# O pacote preprocessing está em training/: torná-lo importável a partir desta subpasta
+sys.path.insert(0, str(TRAINING_DIR))
+
+from preprocessing.preprocessing_v4 import (
     CATEGORICAL_FEATURES,
     NUMERIC_FEATURES,
     TARGET_COLUMN,
@@ -41,8 +49,6 @@ from preprocessing.preprocessing_v2 import (
     prepare_data,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
-REPO_ROOT = BASE_DIR.parents[2]
 
 
 def version_from_filename(path: str | Path) -> str:
@@ -55,7 +61,7 @@ def version_from_filename(path: str | Path) -> str:
 
 # A versão vem do nome do ficheiro: estudo do Optuna e JSON de parâmetros ficam alinhados com o train_vN
 VERSION = version_from_filename(__file__)
-BEST_PARAMS_PATH = BASE_DIR / f"best_params_{VERSION}.json"
+BEST_PARAMS_PATH = TRAINING_DIR / "best_params" / f"best_params_{VERSION}.json"
 
 # Estudo próprio por versão: trials feitos com outras features não se misturam com estes
 STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
@@ -64,7 +70,7 @@ STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 N_SPLITS = 4
 N_TRIALS = int(os.environ.get("N_TRIALS", 20))
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
-# treino final em CPU (train_v2.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
+# treino final em CPU (train_v4.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
 
 
@@ -83,7 +89,7 @@ def select_dev(df: pd.DataFrame) -> pd.DataFrame:
     """
     Fica só com o período de desenvolvimento (2022 e 1.º semestre de 2023); os últimos 6 meses
     de 2023 são o teste cego final e nunca entram no fine-tune.
-    ATENÇÃO: tem de coincidir com o corte do split_data do train_v2.py.
+    ATENÇÃO: tem de coincidir com o corte do split_data do train_v4.py.
     O df já vem por ordem cronológica do prepare_data e a máscara mantém essa ordem
     (o TimeSeriesSplit depende dela).
     """
@@ -130,6 +136,9 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             "n_jobs": -1,
             "device": device,
         }
+        # Parâmetro do TargetEncoder (pré-processador), não do XGBoost: fica fora do params.
+        # Valores baixos confiam na média de cada categoria; altos puxam-na para a média global.
+        smooth = trial.suggest_float("smooth", 1.0, 1000.0, log=True)
 
         fold_scores = []
         print(f"\n[Trial {trial.number + 1}] A iniciar avaliação com {n_splits} folds temporais...")
@@ -141,10 +150,11 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             X_va, y_va = X_dev.iloc[val_idx], y_dev.iloc[val_idx]
 
             # Pré-processador ajustado só no treino do fold atual (evita data leakage)
-            preprocessor = build_preprocessor()
+            preprocessor = build_preprocessor(smooth=smooth)
             # float32: o XGBoost converte para float32 internamente de qualquer forma, por isso os
             # resultados são os mesmos e evita-se ter uma cópia float64 em memória (~metade da RAM)
-            X_tr_proc = preprocessor.fit_transform(X_tr).astype(np.float32)
+            # O TargetEncoder precisa do y_tr (e o fit_transform faz cross-fitting dentro do fold)
+            X_tr_proc = preprocessor.fit_transform(X_tr, y_tr).astype(np.float32)
             X_va_proc = preprocessor.transform(X_va).astype(np.float32)
 
             model = XGBClassifier(**params)
