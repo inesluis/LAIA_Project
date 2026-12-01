@@ -6,3 +6,4 @@ import os
 # pelo Cura no script de treino -> ainda por confirmar.
 # Vazio -> usa o modelo dummy (desenvolvimento e testes).
 MODEL_URI = os.getenv("MODEL_URI", "")
+DATA_DIR = os.getenv("DATA_DIR", "/data")
