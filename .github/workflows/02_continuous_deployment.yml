@@ -1,15 +1,5 @@
-# CD — Deploy da API na VM2
-#
-# Chamado pelo 01_continuous_integration.yml depois de um push para dev ou main.
-# Põe a correr a imagem que o CI já testou e enviou para o GHCR (etiqueta = SHA do commit).
-#
-#   staging    -> container api-staging, porta 8001  (branch dev)
-#   production -> container api-prod,    porta 8080  (branch main)
-#
-# Cada ambiente tem um volume (api-staging-data / api-prod-data), montado em /data,
-# para o que a API gravar sobreviver aos deploys.
-#
-# Se o smoke test falhar, volta à versão anterior (rollback).
+# Deploy da API na VM3 (staging) ou VM2 (production).
+# O workflow 03 usa a mesma imagem e versão numérica nos dois ambientes.
 
 name: Deploy
 
@@ -19,6 +9,12 @@ on:
       environment:        # staging ou production
         required: true
         type: string
+      model_name:
+        type: string
+      candidate:
+        type: string
+      reference:
+        type: string
 
 permissions:
   contents: read
@@ -27,7 +23,9 @@ permissions:
 jobs:
   deploy:
     name: Deploy (${{ inputs.environment }})
-    runs-on: [self-hosted, model-serving]   # runner da VM2
+    runs-on:
+      - self-hosted
+      - ${{ inputs.environment == 'staging' && 'model-staging' || 'model-serving' }}
     environment: ${{ inputs.environment }}  # variáveis próprias de cada ambiente (ex.: MODEL_URI)
 
     # Um deploy de cada vez por ambiente; o seguinte espera na fila.
@@ -37,21 +35,23 @@ jobs:
 
     env:
       ENVIRONMENT: ${{ inputs.environment }}
-      MODEL_URI: ${{ vars.MODEL_URI }}                       # vazio -> a API usa o modelo dummy
+      MODEL_URI: ${{ vars.MODEL_URI }}
+      MODEL_NAME: ${{ inputs.model_name }}
+      CANDIDATE: ${{ inputs.candidate }}
+      REFERENCE: ${{ inputs.reference }}
+      PROMOTION_VALIDATION_FILE: ${{ vars.PROMOTION_VALIDATION_FILE }}
       MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
 
-    # Não é preciso checkout do código: tudo o que é preciso está na imagem.
     steps:
-      # Sem estas variáveis a API arrancava com o modelo dummy, sem dar erro.
-      # Falha aqui, antes de mexer no container que está a correr.
-      - name: Confirmar que a produção tem modelo
-        if: inputs.environment == 'production'
+      - uses: actions/checkout@v7
+
+      - name: Confirmar configuração do modelo
         run: |
-          if [ -z "$MODEL_URI" ] || [ -z "$MLFLOW_TRACKING_URI" ]; then
-            echo "::error::Faltam MODEL_URI ou MLFLOW_TRACKING_URI nas variáveis do GitHub (environment production ou repositório)."
+          test -n "$MLFLOW_TRACKING_URI"
+          if [[ -z "$CANDIDATE" && -z "$MODEL_URI" ]]; then
+            echo "::error::Define MODEL_URI no ambiente para o deploy da API."
             exit 1
           fi
-          echo "Modelo: $MODEL_URI (MLflow: $MLFLOW_TRACKING_URI)"
 
       - name: Definir container, porta e imagem
         run: |
@@ -83,9 +83,35 @@ jobs:
           echo "PREVIOUS=$PREVIOUS" >> "$GITHUB_ENV"
           echo "PREVIOUS_MODEL_URI=$PREVIOUS_MODEL_URI" >> "$GITHUB_ENV"
 
-      - name: Arrancar a versão nova
+      - name: Fixar a versão numérica antes de alterar o serviço
         run: |
           docker pull "$IMAGE:$GITHUB_SHA"
+          if [[ -n "$CANDIDATE" ]]; then
+            uri=$(bash scripts/registry.sh pin)
+          else
+            uri=$(bash scripts/registry.sh resolve)
+          fi
+          echo "MODEL_URI=$uri" >> "$GITHUB_ENV"
+          echo "Modelo selecionado: $uri" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$PREVIOUS_MODEL_URI" == *@* ]]; then
+            echo "::error::O contentor antigo usa um alias móvel. Confirma a versão carregada e fixa o URI anterior antes da migração, para permitir rollback."
+            exit 1
+          fi
+
+      - name: Comparar candidata e referência nos mesmos voos
+        if: inputs.candidate != '' && inputs.environment == 'staging'
+        run: |
+          evidence=$(bash scripts/registry.sh validate)
+          echo "EVIDENCE=$evidence" >> "$GITHUB_ENV"
+          echo "$evidence" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Confirmar que esta candidata passou pelo staging e que a referência continua em produção
+        if: inputs.candidate != '' && inputs.environment == 'production'
+        run: bash scripts/registry.sh check-production
+
+      - name: Arrancar a versão nova
+        id: start
+        run: |
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
             -e MODEL_URI -e MLFLOW_TRACKING_URI \
@@ -122,9 +148,23 @@ jobs:
           print("Smoke test OK:", labels)
           '
 
+      - name: Registar no MLflow a versão confirmada pelo smoke test
+        if: inputs.candidate != ''
+        run: |
+          if [[ "$ENVIRONMENT" == staging ]]; then
+            bash scripts/registry.sh staging
+          else
+            bash scripts/registry.sh champion
+          fi
+          echo "$ENVIRONMENT confirmado: $MODEL_URI (imagem $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remover o primeiro deploy se o arranque ou validação falharem
+        if: failure() && steps.start.outcome != 'skipped' && env.PREVIOUS == ''
+        run: docker rm -f "$CONTAINER" || true
+
       # Só corre se um passo anterior falhou.
       - name: Rollback para a versão anterior
-        if: failure() && env.PREVIOUS != ''
+        if: failure() && steps.start.outcome != 'skipped' && env.PREVIOUS != ''
         run: |
           docker logs --tail 50 "$CONTAINER" || true
           docker rm -f "$CONTAINER" || true

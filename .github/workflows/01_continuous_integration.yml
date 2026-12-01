@@ -5,11 +5,11 @@
 #   2. build da imagem Docker da API + smoke test do container
 #   3. só em push (depois do merge): envia a imagem para o GHCR,
 #      com a etiqueta = SHA do commit
-#   4. só em push: deploy dessa imagem na VM2 (02_continuous_deployment.yml)
+#   4. só em push: deploy dessa imagem na VM de destino (02_continuous_deployment.yml)
 #      dev -> staging · main -> production (as portas estão no 02)
 #
 # Os passos 1-3 correm nos computadores do GitHub (ubuntu-latest), nunca nas VMs:
-# executam código de PRs que ainda não foi revisto. Só o passo 4 corre na VM2,
+# executam código de PRs que ainda não foi revisto. Só o passo 4 corre na VM de destino,
 # e só com código que já passou por PR e foi integrado.
 
 name: CI
@@ -99,7 +99,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # O mesmo teste é feito depois no deploy da VM2 (02_continuous_deployment.yml).
+      # O mesmo teste é feito depois no deploy das VMs (02_continuous_deployment.yml).
       # Se mudar aqui, mudar também lá.
       - name: Smoke test do container
         run: |
@@ -153,7 +153,7 @@ jobs:
           docker push "$IMAGE:${{ github.sha }}"
           echo "Imagem enviada: $IMAGE:${{ github.sha }}" >> "$GITHUB_STEP_SUMMARY"
 
-  # ── CD: deploy na VM2 (só em push para dev/main, depois do build) ──
+  # ── CD: deploy em staging (VM3) ou produção (VM2) (só em push para dev/main, depois do build) ──
   # main -> production · dev -> staging. Os passos estão no 02_continuous_deployment.yml.
   deploy:
     name: Deploy
