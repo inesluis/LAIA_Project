@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from .features import build_features
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
+from .storage import save_labels, save_predictions
 
 # logger do uvicorn: as mensagens aparecem no "docker logs"
 logger = logging.getLogger("uvicorn.error")
@@ -52,11 +53,13 @@ def classify(req: ClassifyRequest):
     if len(preds) != len(req.instances) or not set(preds) <= VALID_LABELS:
         raise HTTPException(status_code=500, detail="Saída do modelo inválida.")
 
+    save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
+
     return ClassifyResponse(classifications=preds)
 
 @app.post("/labels")
 def labels(req: LabelsRequest):
-    # shortcut: só confirma a receção; as previsões e labels ainda não são guardadas.
     # Guardar (por request_id, separando sandbox de live) é preciso para a monitorização.
     logger.info("labels request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.labels))
+    save_labels(req.request_id, req.mode, req.labels, req.outcomes)
     return {"status": "received"}
