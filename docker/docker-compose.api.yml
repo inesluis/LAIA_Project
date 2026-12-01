@@ -9,8 +9,8 @@
 # Sem variáveis -> modelo dummy. Para usar um modelo do MLflow:
 #   MODEL_URI=models:/<nome>@<alias> MLFLOW_TRACKING_URI=http://10.6.0.80:5000 \
 #     docker compose -f docker/docker-compose.api.yml up -d --build
-# Para mudar a porta no computador (ex.: na VM2 a 8000 e a 8001 já estão ocupadas):
-#   API_PORT=8080 docker compose -f docker/docker-compose.api.yml up -d --build
+# Para mudar a porta no computador (ex.: na VM2 a 8080 é a produção e a 8001 o staging):
+#   API_PORT=8002 docker compose -f docker/docker-compose.api.yml up -d --build
 
 services:
   api:
