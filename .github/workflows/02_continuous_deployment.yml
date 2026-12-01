@@ -4,7 +4,10 @@
 # Põe a correr a imagem que o CI já testou e enviou para o GHCR (etiqueta = SHA do commit).
 #
 #   staging    -> container api-staging, porta 8001  (branch dev)
-#   production -> container api-prod,    porta 8000  (branch main)
+#   production -> container api-prod,    porta 8080  (branch main)
+#
+# Cada ambiente tem um volume (api-staging-data / api-prod-data), montado em /data,
+# para o que a API gravar sobreviver aos deploys.
 #
 # Se o smoke test falhar, volta à versão anterior (rollback).
 
@@ -39,11 +42,22 @@ jobs:
 
     # Não é preciso checkout do código: tudo o que é preciso está na imagem.
     steps:
+      # Sem estas variáveis a API arrancava com o modelo dummy, sem dar erro.
+      # Falha aqui, antes de mexer no container que está a correr.
+      - name: Confirmar que a produção tem modelo
+        if: inputs.environment == 'production'
+        run: |
+          if [ -z "$MODEL_URI" ] || [ -z "$MLFLOW_TRACKING_URI" ]; then
+            echo "::error::Faltam MODEL_URI ou MLFLOW_TRACKING_URI nas variáveis do GitHub (environment production ou repositório)."
+            exit 1
+          fi
+          echo "Modelo: $MODEL_URI (MLflow: $MLFLOW_TRACKING_URI)"
+
       - name: Definir container, porta e imagem
         run: |
           if [ "$ENVIRONMENT" = "production" ]; then
             echo "CONTAINER=api-prod" >> "$GITHUB_ENV"
-            echo "PORT=8000" >> "$GITHUB_ENV"
+            echo "PORT=8080" >> "$GITHUB_ENV"   # porta registada no leaderboard (a 8000 está bloqueada)
           else
             echo "CONTAINER=api-staging" >> "$GITHUB_ENV"
             echo "PORT=8001" >> "$GITHUB_ENV"
@@ -75,13 +89,15 @@ jobs:
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
             -e MODEL_URI -e MLFLOW_TRACKING_URI \
+            -v "$CONTAINER-data:/data" \
             "$IMAGE:$GITHUB_SHA"
 
       # O mesmo teste do CI (01_continuous_integration.yml). Se mudar aqui, mudar também lá.
+      # Só a espera é diferente: o CI usa o dummy; aqui o modelo vem do MLflow (cerca de 1m20).
       - name: Smoke test
         run: |
-          # Esperar que a API arranque (até 30 tentativas, de 2 em 2 segundos)
-          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
+          # Esperar que a API arranque (até 90 tentativas, de 2 em 2 segundos)
+          curl -fsS --retry 90 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
           echo
 
           # Pedido de exemplo ao /classify, no formato do enunciado
@@ -114,9 +130,10 @@ jobs:
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
             -e MODEL_URI="$PREVIOUS_MODEL_URI" -e MLFLOW_TRACKING_URI \
+            -v "$CONTAINER-data:/data" \
             "$PREVIOUS"
           # Confirmar que a versão anterior voltou a responder
-          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
+          curl -fsS --retry 90 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
           echo
           echo "Rollback feito para $PREVIOUS (modelo: ${PREVIOUS_MODEL_URI:-dummy})" | tee -a "$GITHUB_STEP_SUMMARY"
 
