@@ -17,15 +17,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Instalar as dependências antes de copiar o código. Assim o Docker reaproveita
-# esta camada (cache) quando só o código muda e o requirements.txt não.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# esta camada (cache) quando só o código muda e o requirements-api.txt não.
+COPY requirements-api.txt .
+RUN pip install --no-cache-dir -r requirements-api.txt
 
 # Copiar só o código da aplicação (o .dockerignore exclui dados, testes, docs...).
 COPY src/ ./src/
 
 # O Docker verifica sozinho se a API responde (estado "healthy" no docker ps).
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+# start-period: o modelo real demora cerca de 1m20 a descarregar do MLflow no arranque.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
 
 CMD ["uvicorn", "flight_delay.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]
