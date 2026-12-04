@@ -68,7 +68,7 @@ STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
 STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 
 N_SPLITS = 4
-N_TRIALS = int(os.environ.get("N_TRIALS", 20))
+N_TRIALS = int(os.environ.get("N_TRIALS", 5))
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
 # treino final em CPU (train_v4.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
@@ -125,8 +125,8 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
             "max_depth": trial.suggest_int("max_depth", 4, 15),
             "learning_rate": trial.suggest_float("learning_rate", 0.05, 0.35, log=True),
-            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "subsample": trial.suggest_float("subsample", 0.5, 1.0), #diminuido para 0.5 no final  da experiência
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0), #diminuido para 0.5 no final da experiência
             "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
             "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10.0, log=True),
             "objective": "multi:softprob",
