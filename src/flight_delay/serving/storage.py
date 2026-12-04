@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from .config import DATA_DIR, MODEL_URI
+from .metrics import STORAGE_ERRORS
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -33,6 +34,7 @@ def _save(sql, rows):
                 db.executemany(sql, rows)
     except Exception:
         # falhar a gravar nunca pode partir a resposta
+        STORAGE_ERRORS.inc()
         logger.exception("erro a guardar no volume")
 
 
