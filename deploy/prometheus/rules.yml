@@ -1,0 +1,57 @@
+# Métricas calculadas e alertas.
+# shortcut: os alertas só aparecem no Prometheus e no painel; para enviar email/Discord
+# é preciso juntar o Alertmanager.
+# Os limites abaixo são uma primeira proposta, a afinar com dados reais.
+
+groups:
+  - name: classes
+    rules:
+      # fração de cada classe na última hora
+      - record: flights:predicted_share1h
+        expr: >-
+          sum by (env, mode, prediction) (increase(flights_predicted_total[1h]))
+          / ignoring (prediction) group_left
+          sum by (env, mode) (increase(flights_predicted_total[1h]))
+      - record: flights:labelled_share1h
+        expr: >-
+          sum by (env, mode, label) (increase(flights_labelled_total[1h]))
+          / ignoring (label) group_left
+          sum by (env, mode) (increase(flights_labelled_total[1h]))
+      # entropia de Shannon das previsões: 0 = tudo na mesma classe, 1.58 = três classes iguais
+      - record: flights:entropy1h
+        expr: >-
+          -sum by (env, mode) (
+            (flights:predicted_share1h > 0) * log2(flights:predicted_share1h > 0))
+
+  - name: alertas
+    rules:
+      - alert: ApiEmBaixo
+        expr: up{job="flight-api"} == 0
+        for: 3m  # um deploy deixa a API em baixo cerca de 1m30
+        annotations:
+          summary: "A API de {{ $labels.env }} não responde"
+      - alert: ErrosNoServidor
+        expr: sum by (env) (increase(api_requests_total{status=~"5.."}[15m])) > 0
+        annotations:
+          summary: "Respostas 5xx em {{ $labels.env }}"
+      - alert: RespostaLenta
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (env, le) (rate(api_request_seconds_bucket{endpoint="/classify"}[1h]))) > 20
+        for: 5m
+        annotations:
+          summary: "/classify perto do limite de 30 s em {{ $labels.env }}"
+      - alert: FalhaAGuardar
+        expr: sum by (env) (increase(storage_errors_total[15m])) > 0
+        annotations:
+          summary: "Previsões ou labels não gravadas em {{ $labels.env }}"
+      - alert: SemPedidosLive
+        expr: sum by (env) (increase(flights_predicted_total{env="production", mode="live"}[1h])) == 0
+        for: 40m  # o live chega de 30 em 30 minutos
+        annotations:
+          summary: "A produção não responde a pedidos live há muito tempo"
+      - alert: PrevisoesSemVariedade
+        expr: flights:entropy1h{mode="live"} < 0.1
+        for: 30m
+        annotations:
+          summary: "Quase todas as previsões na mesma classe em {{ $labels.env }}"

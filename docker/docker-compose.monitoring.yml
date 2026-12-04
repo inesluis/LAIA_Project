@@ -1,0 +1,47 @@
+# Monitorização: Prometheus (recolhe o /metrics das APIs) + Grafana (painel).
+#
+# Correr a partir da raiz do repositório (a password do Grafana é obrigatória e não vai para o git):
+#   GRAFANA_PASSWORD=<password> docker compose -f docker/docker-compose.monitoring.yml up -d
+# Que APIs vigiar: deploy/prometheus/targets.yml (VMs). Para experimentar no PC, com a API local:
+#   TARGETS_FILE=../deploy/prometheus/targets.local.yml
+# Parar (os dados ficam nos volumes):
+#   docker compose -f docker/docker-compose.monitoring.yml down
+#
+# Grafana: porta 3000. Prometheus: só na própria máquina (127.0.0.1:9090), alertas em /alerts.
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ../deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../deploy/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+      - ${TARGETS_FILE:-../deploy/prometheus/targets.yml}:/etc/prometheus/targets.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # a própria máquina, também em Linux
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.2.7
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:?define GRAFANA_PASSWORD}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ../deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  grafana-data:
