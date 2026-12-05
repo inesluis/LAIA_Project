@@ -1,4 +1,6 @@
 # Monitorização: Prometheus (recolhe o /metrics das APIs) + Grafana (painel).
+# Corre na VM1, ao lado do MLflow: os limites de memória e de disco protegem-no.
+# Porquê a VM1: docs/decisions/monitorizacao.md
 #
 # Correr a partir da raiz do repositório (a password do Grafana é obrigatória e não vai para o git):
 #   GRAFANA_PASSWORD=<password> docker compose -f docker/docker-compose.monitoring.yml up -d
@@ -16,6 +18,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=2GB
+    mem_limit: 512m
     volumes:
       - ../deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../deploy/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
@@ -29,6 +33,7 @@ services:
 
   grafana:
     image: grafana/grafana:13.2.7
+    mem_limit: 512m
     environment:
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:?define GRAFANA_PASSWORD}"
       GF_USERS_ALLOW_SIGN_UP: "false"
