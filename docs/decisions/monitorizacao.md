@@ -10,6 +10,12 @@ O Prometheus e o Grafana correm na **VM1**, ao lado do MLflow.
 | VM2 (`10.17.0.196`) | API de produção (e o staging, até passar para a VM3) |
 | VM3 (`10.6.0.65`) | API de staging (a transferir) e estrutura do treino |
 
+O enunciado descreve um mínimo de duas VMs, com a monitorização na de deploy. Dispondo de três, optámos por a separar dos ambientes vigiados.
+
+## Como é instalada
+
+Automaticamente, pelo workflow `.github/workflows/04_monitoring.yml`, no runner `tracking` da VM1: corre quando entram no `main` alterações à monitorização, ou manualmente no separador Actions. A password do Grafana vem do secret `GRAFANA_PASSWORD`.
+
 ## Razões
 
 1. A monitorização fica fora das máquinas onde correm as APIs: uma falha da VM2 ou da VM3 continua a gerar alertas.

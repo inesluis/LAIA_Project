@@ -1,6 +1,8 @@
 # Monitorização: Prometheus (recolhe o /metrics das APIs) + Grafana (painel).
 # Corre na VM1, ao lado do MLflow: os limites de memória e de disco protegem-no.
 # Porquê a VM1: docs/decisions/monitorizacao.md
+# Na VM1 é arrancado pelo workflow .github/workflows/04_monitoring.yml; os comandos
+# abaixo servem para experimentar à mão.
 #
 # Correr a partir da raiz do repositório (a password do Grafana é obrigatória e não vai para o git):
 #   GRAFANA_PASSWORD=<password> docker compose -f docker/docker-compose.monitoring.yml up -d
@@ -10,6 +12,9 @@
 #   docker compose -f docker/docker-compose.monitoring.yml down
 #
 # Grafana: porta 3000. Prometheus: só na própria máquina (127.0.0.1:9090), alertas em /alerts.
+
+# nome próprio: sem ele, partilhava o projeto "docker" com o compose do MLflow na VM1
+name: monitoring
 
 services:
   prometheus:
