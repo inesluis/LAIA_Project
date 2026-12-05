@@ -62,10 +62,19 @@ STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
 STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 
 N_SPLITS = 4
-N_TRIALS = int(os.environ.get("N_TRIALS", 20))
+N_TRIALS = int(os.environ.get("N_TRIALS", 10))  # +10 em cada versão -> ~60 trials no total
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
 # treino final em CPU (train_v6.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
+
+# Trials fixos, iguais na v4, v5 e v6: com hiperparâmetros idênticos, só o encoding muda.
+# O 1.º é o melhor trial da v6 (trial 32, F1 0.3814); o 2.º fica já fora dos limites antigos.
+COMMON_TRIALS = [
+    {"n_estimators": 250, "max_depth": 13, "learning_rate": 0.3726, "subsample": 0.4101,
+     "colsample_bytree": 0.4082, "reg_alpha": 0.0728, "reg_lambda": 0.0899, "smooth": 210.39},
+    {"n_estimators": 250, "max_depth": 16, "learning_rate": 0.45, "subsample": 0.33,
+     "colsample_bytree": 0.35, "reg_alpha": 0.0728, "reg_lambda": 0.0899, "smooth": 210.39},
+]
 
 
 # ==============================================================================
@@ -117,10 +126,11 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
     def objective(trial: optuna.Trial) -> float:
         params = {
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
-            "max_depth": trial.suggest_int("max_depth", 4, 15),
-            "learning_rate": trial.suggest_float("learning_rate", 0.05, 0.35, log=True),
-            "subsample": trial.suggest_float("subsample", 0.5, 1.0),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
+            # Fase final: espaço igual nas três versões, centrado onde os melhores trials estavam
+            "max_depth": trial.suggest_int("max_depth", 10, 18),
+            "learning_rate": trial.suggest_float("learning_rate", 0.2, 0.5, log=True),
+            "subsample": trial.suggest_float("subsample", 0.3, 0.8),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 0.8),
             "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
             "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10.0, log=True),
             "objective": "multi:softprob",
@@ -189,6 +199,10 @@ def run_study(objective, n_trials: int = N_TRIALS, storage: str = STORAGE, study
     # Seed diferente em cada execução (depende dos trials já feitos): reprodutível e, ao retomar
     # o estudo, não repete os parâmetros dos primeiros trials aleatórios
     study.sampler = optuna.samplers.TPESampler(seed=42 + len(study.trials))
+
+    # Põe os trials comuns na fila, se ainda não foram feitos (ao retomar não se repetem)
+    for params in COMMON_TRIALS:
+        study.enqueue_trial(params, skip_if_exists=True)
 
     start = time.time()
 
