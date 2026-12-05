@@ -74,6 +74,11 @@ def test_errors_are_counted_as_500(client, monkeypatch, break_it):
     assert value("api_requests_total", endpoint="/classify", status="500") == before + 1
 
 
+def test_error_series_exist_before_the_first_error(client):
+    # sem a série a 0, o alerta de erros não via o primeiro 500
+    assert 'api_requests_total{endpoint="/labels",status="500"}' in client.get("/metrics").text
+
+
 def test_other_paths_do_not_create_series(client):
     client.get("/qualquer-coisa")
     assert "qualquer-coisa" not in client.get("/metrics").text

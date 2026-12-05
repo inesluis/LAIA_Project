@@ -1,0 +1,7 @@
+# APIs a vigiar. Se o staging mudar de VM, muda-se só o endereço aqui.
+- targets: ["10.17.0.196:8080"]
+  labels:
+    env: production
+- targets: ["10.17.0.196:8001"]
+  labels:
+    env: staging

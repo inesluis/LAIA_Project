@@ -18,7 +18,11 @@ LABELS = Counter("flights_labelled_total", "Resultados reais recebidos, por clas
 STORAGE_ERRORS = Counter("storage_errors_total", "Falhas a guardar no volume")
 MODEL_INFO = Gauge("model_info", "Modelo carregado (valor sempre 1)", ["model_uri"])
 
-# começar em 0: sem isto, o increase() do Prometheus perde o primeiro lote de cada série
+# começar em 0: sem isto, o increase() do Prometheus perde o primeiro valor de cada série
+# (e o alerta de erros não via o primeiro 500)
+for _path in TRACKED_PATHS:
+    for _status in ("200", "422", "500"):
+        REQUESTS.labels(_path, _status)
 for _mode in ("live", "sandbox"):
     for _class in CLASSES:
         PREDICTIONS.labels(_mode, _class)
