@@ -1,20 +1,10 @@
-# Monitorização: Prometheus (recolhe o /metrics das APIs) + Grafana (painel).
-# Corre na VM1, ao lado do MLflow: os limites de memória e de disco protegem-no.
+# Monitorização (Prometheus + Grafana). Na VM1 é arrancada pelo workflow 04_monitoring.yml.
 # Porquê a VM1: docs/decisions/monitorizacao.md
-# Na VM1 é arrancado pelo workflow .github/workflows/04_monitoring.yml; os comandos
-# abaixo servem para experimentar à mão.
-#
-# Correr a partir da raiz do repositório (a password do Grafana é obrigatória e não vai para o git):
-#   GRAFANA_PASSWORD=<password> docker compose -f docker/docker-compose.monitoring.yml up -d
-# Que APIs vigiar: deploy/prometheus/targets.yml (VMs). Para experimentar no PC, com a API local:
-#   TARGETS_FILE=../deploy/prometheus/targets.local.yml
-# Parar (os dados ficam nos volumes):
-#   docker compose -f docker/docker-compose.monitoring.yml down
-#
-# Grafana: porta 3000. Prometheus: só na própria máquina (127.0.0.1:9090), alertas em /alerts.
+# Testar no PC:
+#   GRAFANA_PASSWORD=<password> TARGETS_FILE=../deploy/prometheus/targets.local.yml \
+#     docker compose -f docker/docker-compose.monitoring.yml up -d
 
-# nome próprio: sem ele, partilhava o projeto "docker" com o compose do MLflow na VM1
-name: monitoring
+name: monitoring  # separado do projeto do MLflow na VM1
 
 services:
   prometheus:
@@ -33,7 +23,7 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     extra_hosts:
-      - "host.docker.internal:host-gateway"  # a própria máquina, também em Linux
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   grafana:

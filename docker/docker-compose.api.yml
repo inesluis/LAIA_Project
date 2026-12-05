@@ -1,16 +1,6 @@
-# API de inferência (/health, /classify), para correr à mão (no PC ou na VM2).
-# O deploy automático na VM2 não usa este ficheiro: é feito pelo deploy.yml.
-#
-# Correr a partir da raiz do repositório:
+# API para testar à mão. O deploy na VM2 não usa este ficheiro (ver 02_continuous_deployment.yml).
 #   docker compose -f docker/docker-compose.api.yml up -d --build
-# Parar:
-#   docker compose -f docker/docker-compose.api.yml down
-#
-# Sem variáveis -> modelo dummy. Para usar um modelo do MLflow:
-#   MODEL_URI=models:/<nome>@<alias> MLFLOW_TRACKING_URI=http://10.6.0.80:5000 \
-#     docker compose -f docker/docker-compose.api.yml up -d --build
-# Para mudar a porta no computador (ex.: na VM2 a 8080 é a produção e a 8001 o staging):
-#   API_PORT=8002 docker compose -f docker/docker-compose.api.yml up -d --build
+# Opcionais: MODEL_URI e MLFLOW_TRACKING_URI (sem eles, modelo dummy); API_PORT (por omissão 8000).
 
 services:
   api:
@@ -24,7 +14,7 @@ services:
       - "${API_PORT:-8000}:8000"
 
     environment:
-      MODEL_URI: "${MODEL_URI:-}"                      # vazio -> modelo dummy
+      MODEL_URI: "${MODEL_URI:-}"
       MLFLOW_TRACKING_URI: "${MLFLOW_TRACKING_URI:-}"
 
     restart: unless-stopped
