@@ -32,7 +32,7 @@ REPO_ROOT = TRAINING_DIR.parents[2]
 # O pacote preprocessing está em training/: torná-lo importável a partir desta subpasta
 sys.path.insert(0, str(TRAINING_DIR))
 
-from preprocessing.preprocessing_v2 import (
+from preprocessing.preprocessing_v2 import (  # noqa: E402 (precisa do sys.path acima)
     CATEGORICAL_FEATURES,
     NUMERIC_FEATURES,
     TARGET_COLUMN,
