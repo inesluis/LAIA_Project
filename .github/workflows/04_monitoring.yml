@@ -1,0 +1,64 @@
+# Monitorização — arranca o Prometheus e o Grafana na VM1.
+#
+# Corre quando entram no main alterações à monitorização, ou pelo botão "Run workflow".
+# Precisa do secret GRAFANA_PASSWORD (Settings -> Secrets and variables -> Actions).
+# A password só é aplicada no primeiro arranque; depois fica guardada no volume do Grafana.
+# Não mexe no MLflow: a monitorização é um projeto Docker separado ("monitoring").
+
+name: Monitorização
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docker/docker-compose.monitoring.yml
+      - deploy/prometheus/**
+      - deploy/grafana/**
+      - .github/workflows/04_monitoring.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitoring
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Prometheus e Grafana (VM1)
+    if: github.ref == 'refs/heads/main'  # na VM só corre código já revisto
+    runs-on: [self-hosted, tracking]     # runner da VM1
+    timeout-minutes: 15
+
+    env:
+      GRAFANA_PASSWORD: ${{ secrets.GRAFANA_PASSWORD }}
+
+    steps:
+      - name: Confirmar a password do Grafana
+        run: |
+          if [ -z "$GRAFANA_PASSWORD" ]; then
+            echo "::error::Falta o secret GRAFANA_PASSWORD no repositório."
+            exit 1
+          fi
+
+      # shortcut: os containers leem a configuração da pasta de trabalho do runner;
+      # se outro workflow passar a usar este runner, copiar os ficheiros para uma pasta fixa.
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      # --force-recreate: sem ele, uma alteração só nos ficheiros de configuração não era aplicada
+      - name: Arrancar ou atualizar
+        run: docker compose -f docker/docker-compose.monitoring.yml up -d --force-recreate
+
+      - name: Confirmar que respondem
+        run: |
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:9090/-/healthy
+          echo
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:3000/api/health
+          echo
+          docker compose -f docker/docker-compose.monitoring.yml ps
+
+      - name: Logs (se algo falhou)
+        if: failure()
+        run: docker compose -f docker/docker-compose.monitoring.yml logs --tail 50 || true

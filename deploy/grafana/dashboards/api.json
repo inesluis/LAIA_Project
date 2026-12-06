@@ -1,0 +1,63 @@
+{
+  "uid": "flight-api",
+  "title": "Atrasos de voos - API",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "API a responder (1 = sim)",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "up{job=\"flight-api\"}", "legendFormat": "{{env}}" }]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Modelo carregado",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
+      "options": { "textMode": "name" },
+      "targets": [{ "refId": "A", "expr": "model_info", "legendFormat": "{{env}}: {{model_uri}}" }]
+    },
+    {
+      "id": 3, "type": "table", "title": "Alertas ativos",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
+      "targets": [{ "refId": "A", "expr": "ALERTS{alertstate=\"firing\"}", "instant": true, "format": "table" }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Pedidos na última hora, por código",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "targets": [{ "refId": "A", "expr": "sum by (env, endpoint, status) (increase(api_requests_total[1h]))", "legendFormat": "{{env}} {{endpoint}} {{status}}" }]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Tempo de resposta (p95, última hora)",
+      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (env, endpoint, le) (rate(api_request_seconds_bucket[1h])))", "legendFormat": "{{env}} {{endpoint}}" }]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Classes previstas (fração, última hora)",
+      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "flights:predicted_share1h", "legendFormat": "{{env}} {{mode}} {{prediction}}" }]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Classes reais recebidas (fração, última hora)",
+      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "flights:labelled_share1h", "legendFormat": "{{env}} {{mode}} {{label}}" }]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Entropia das previsões (0 = sempre a mesma classe)",
+      "gridPos": { "x": 0, "y": 22, "w": 12, "h": 8 },
+      "fieldConfig": { "defaults": { "min": 0, "max": 1.6 }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "flights:entropy1h", "legendFormat": "{{env}} {{mode}}" }]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Voos previstos na última hora / falhas a guardar",
+      "gridPos": { "x": 12, "y": 22, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "sum by (env, mode) (increase(flights_predicted_total[1h]))", "legendFormat": "voos {{env}} {{mode}}" },
+        { "refId": "B", "expr": "sum by (env) (increase(storage_errors_total[1h]))", "legendFormat": "falhas {{env}}" }
+      ]
+    }
+  ]
+}
