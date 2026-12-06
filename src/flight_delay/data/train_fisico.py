@@ -20,7 +20,7 @@ from flight_delay.training.preprocessing.preprocessing_v1 import (
 )
 
 
-with open("best_params_v1.json", "r") as f:
+with open(Path(__file__).resolve().parents[1] / "training" / "best_params" / "best_params_v1.json", "r") as f:
     best_params = json.load(f)
 
 
