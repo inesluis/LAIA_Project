@@ -19,7 +19,14 @@ on:
     branches: [dev, main]
   push:
     branches: [dev, main]
-  workflow_dispatch: # botão "Run workflow" no separador Actions
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: "Promover este URI numérico (vazio executa o CI habitual)"
+        type: string
+      reference:
+        description: "URI numérico em produção, ou baseline para a primeira instalação"
+        type: string
 
 # Por defeito, o workflow só pode ler o repositório.
 permissions:
@@ -36,6 +43,7 @@ env:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || inputs.candidate == ''
     name: Lint e testes
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -165,3 +173,15 @@ jobs:
     uses: ./.github/workflows/02_continuous_deployment.yml
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+
+
+  promote:
+    name: Promoção de modelos
+    if: github.event_name == 'workflow_dispatch' && inputs.candidate != '' && (github.ref_name == 'dev' || github.ref_name == 'main')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/03_model_promotion.yml
+    with:
+      candidate: ${{ inputs.candidate }}
+      reference: ${{ inputs.reference }}

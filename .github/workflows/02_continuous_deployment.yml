@@ -9,12 +9,15 @@ on:
       environment:        # staging ou production
         required: true
         type: string
-      model_name:
-        type: string
       candidate:
         type: string
       reference:
         type: string
+
+    outputs:
+      model_uri:
+        description: Versão numérica carregada e testada neste ambiente
+        value: ${{ jobs.deploy.outputs.model_uri }}
 
 permissions:
   contents: read
@@ -23,9 +26,11 @@ permissions:
 jobs:
   deploy:
     name: Deploy (${{ inputs.environment }})
+    outputs:
+      model_uri: ${{ steps.pin.outputs.uri }}
     runs-on:
       - self-hosted
-      - ${{ inputs.environment == 'staging' && 'model-staging' || 'model-serving' }}
+      - ${{ inputs.environment == 'staging' && 'monitoring' || 'model-serving' }}
     environment: ${{ inputs.environment }}  # variáveis próprias de cada ambiente (ex.: MODEL_URI)
 
     # Um deploy de cada vez por ambiente; o seguinte espera na fila.
@@ -36,21 +41,19 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       MODEL_URI: ${{ vars.MODEL_URI }}
-      MODEL_NAME: ${{ inputs.model_name }}
       CANDIDATE: ${{ inputs.candidate }}
       REFERENCE: ${{ inputs.reference }}
-      PROMOTION_VALIDATION_FILE: ${{ vars.PROMOTION_VALIDATION_FILE }}
       MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Confirmar configuração do modelo
         run: |
-          test -n "$MLFLOW_TRACKING_URI"
-          if [[ -z "$CANDIDATE" && -z "$MODEL_URI" ]]; then
-            echo "::error::Define MODEL_URI no ambiente para o deploy da API."
-            exit 1
+          if [[ "$ENVIRONMENT" == production || -n "$CANDIDATE" || -n "$MODEL_URI" ]]; then
+            : "${MLFLOW_TRACKING_URI:?Define o servidor MLflow no environment do GitHub.}"
           fi
 
       - name: Definir container, porta e imagem
@@ -75,33 +78,52 @@ jobs:
       # Guarda a imagem que está a correr agora, para o rollback.
       - name: Guardar a versão atual
         run: |
-          PREVIOUS=$(docker inspect --format '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)
+          PREVIOUS=$(docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
           # O modelo com que o container atual arrancou (vazio = modelo dummy)
           PREVIOUS_MODEL_URI=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null \
             | sed -n 's/^MODEL_URI=//p' || true)
+          # Conservar a montagem existente para um rollback, incluindo um staging anterior à migração.
+          PREVIOUS_DATA_MOUNT=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}:/data:{{if .RW}}rw{{else}}ro{{end}}{{end}}{{end}}' "$CONTAINER" 2>/dev/null || true)
+          PREVIOUS_DATA_SETTING=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null \
+            | sed -n '/^DATA_DIR=/p' || true)
+          echo "PREVIOUS_DATA_MOUNT=$PREVIOUS_DATA_MOUNT" >> "$GITHUB_ENV"
+          echo "PREVIOUS_DATA_SETTING=$PREVIOUS_DATA_SETTING" >> "$GITHUB_ENV"
           echo "Versão atual: ${PREVIOUS:-nenhuma} (modelo: ${PREVIOUS_MODEL_URI:-dummy})"
           echo "PREVIOUS=$PREVIOUS" >> "$GITHUB_ENV"
           echo "PREVIOUS_MODEL_URI=$PREVIOUS_MODEL_URI" >> "$GITHUB_ENV"
 
       - name: Fixar a versão numérica antes de alterar o serviço
+        id: pin
         run: |
           docker pull "$IMAGE:$GITHUB_SHA"
-          if [[ -n "$CANDIDATE" ]]; then
-            uri=$(bash scripts/registry.sh pin)
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE:$GITHUB_SHA")
+          export IMAGE_ID="$image_id"
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+          if [[ -n "$CANDIDATE" && "$ENVIRONMENT" == staging ]]; then
+            uri=$(bash scripts/registry.sh prepare)
+          elif [[ -n "$CANDIDATE" ]]; then
+            uri="$CANDIDATE"  # output numérico da VM3
+          elif [[ -z "$MLFLOW_TRACKING_URI" ]]; then
+            if [[ -n "$PREVIOUS_MODEL_URI" ]]; then
+              echo "::error::Falta o MLflow para atualizar o modelo existente de staging."
+              exit 1
+            fi
+            uri=""  # deploy de código em staging, sem registo configurado
           else
             uri=$(bash scripts/registry.sh resolve)
           fi
           echo "MODEL_URI=$uri" >> "$GITHUB_ENV"
+          echo "uri=$uri" >> "$GITHUB_OUTPUT"
           echo "Modelo selecionado: $uri" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$PREVIOUS_MODEL_URI" == *@* ]]; then
             echo "::error::O contentor antigo usa um alias móvel. Confirma a versão carregada e fixa o URI anterior antes da migração, para permitir rollback."
             exit 1
           fi
 
-      - name: Comparar candidata e referência nos mesmos voos
+      - name: Comparar F1 macro e recall de atrasos graves das runs do MLflow
         if: inputs.candidate != '' && inputs.environment == 'staging'
         run: |
-          evidence=$(bash scripts/registry.sh validate)
+          evidence=$(bash scripts/registry.sh compare)
           echo "EVIDENCE=$evidence" >> "$GITHUB_ENV"
           echo "$evidence" >> "$GITHUB_STEP_SUMMARY"
 
@@ -112,11 +134,14 @@ jobs:
       - name: Arrancar a versão nova
         id: start
         run: |
+          storage=(-e DATA_DIR=)
+          if [[ "$ENVIRONMENT" == production ]]; then
+            storage=(-e DATA_DIR=/data -v "api-prod-data:/data")
+          fi
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
-            -e MODEL_URI -e MLFLOW_TRACKING_URI \
-            -v "$CONTAINER-data:/data" \
-            "$IMAGE:$GITHUB_SHA"
+            -e MODEL_URI -e MLFLOW_TRACKING_URI "${storage[@]}" \
+            "$IMAGE_ID"
 
       # O mesmo teste do CI (01_continuous_integration.yml). Se mudar aqui, mudar também lá.
       # Só a espera é diferente: o CI usa o dummy; aqui o modelo vem do MLflow (cerca de 1m20).
@@ -148,6 +173,12 @@ jobs:
           print("Smoke test OK:", labels)
           '
 
+      - name: Confirmar o modelo exposto pela API em /metrics
+        run: |
+          set -o pipefail
+          curl -fsS "http://localhost:$PORT/metrics" |
+            grep -Fx -- "model_info{model_uri=\"${MODEL_URI:-dummy}\"} 1.0"
+
       - name: Registar no MLflow a versão confirmada pelo smoke test
         if: inputs.candidate != ''
         run: |
@@ -156,7 +187,7 @@ jobs:
           else
             bash scripts/registry.sh champion
           fi
-          echo "$ENVIRONMENT confirmado: $MODEL_URI (imagem $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          echo "$ENVIRONMENT confirmado: $MODEL_URI (imagem $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Remover o primeiro deploy se o arranque ou validação falharem
         if: failure() && steps.start.outcome != 'skipped' && env.PREVIOUS == ''
@@ -166,12 +197,14 @@ jobs:
       - name: Rollback para a versão anterior
         if: failure() && steps.start.outcome != 'skipped' && env.PREVIOUS != ''
         run: |
+          storage=()
+          if [[ -n "$PREVIOUS_DATA_MOUNT" ]]; then storage+=(-v "$PREVIOUS_DATA_MOUNT"); fi
+          if [[ -n "$PREVIOUS_DATA_SETTING" ]]; then storage+=(-e "$PREVIOUS_DATA_SETTING"); fi
           docker logs --tail 50 "$CONTAINER" || true
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
             -e MODEL_URI="$PREVIOUS_MODEL_URI" -e MLFLOW_TRACKING_URI \
-            -v "$CONTAINER-data:/data" \
-            "$PREVIOUS"
+            "${storage[@]}" "$PREVIOUS"
           # Confirmar que a versão anterior voltou a responder
           curl -fsS --retry 90 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
           echo
@@ -180,10 +213,11 @@ jobs:
       # Etiqueta que mostra no GHCR que versão está em cada ambiente.
       - name: Etiquetar a imagem como :${{ inputs.environment }}
         run: |
-          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:$ENVIRONMENT"
+          docker tag "$IMAGE_ID" "$IMAGE:$ENVIRONMENT"
           docker push "$IMAGE:$ENVIRONMENT"
 
-      # Apaga imagens que nenhum container usa (a VM2 tem pouco disco).
+      # Apaga imagens que nenhum container usa nesta VM.
       # As versões antigas continuam no GHCR.
-      - name: Limpar imagens antigas
+      - name: Limpar imagens antigas da VM2
+        if: inputs.environment == 'production'
         run: docker image prune -af

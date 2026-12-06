@@ -1,18 +1,13 @@
 name: Promoção de modelos
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      model_name:
-        description: Nome no Model Registry da VM1
-        required: true
-        default: xgboost_v1
-        type: string
       candidate:
-        description: Versão numérica a testar na VM3
+        description: URI numérico da candidata (atual ou anterior à migração)
         required: true
         type: string
       reference:
-        description: Versão numérica em produção (ou baseline, no primeiro deploy)
+        description: URI numérico em produção ou baseline inicial
         required: true
         type: string
 
@@ -26,20 +21,19 @@ concurrency:
 
 jobs:
   staging:
-    # A imagem desta revisão de main já deve estar publicada pelo CI.
-    if: github.ref == 'refs/heads/main'
+    # A imagem deste commit tem de estar publicada pelo CI.
+    if: github.ref_name == 'dev' || github.ref_name == 'main'
     uses: ./.github/workflows/02_continuous_deployment.yml
     with:
       environment: staging
-      model_name: ${{ inputs.model_name }}
       candidate: ${{ inputs.candidate }}
       reference: ${{ inputs.reference }}
 
   production:
+    if: github.ref_name == 'main'
     needs: staging
     uses: ./.github/workflows/02_continuous_deployment.yml
     with:
       environment: production
-      model_name: ${{ inputs.model_name }}
-      candidate: ${{ inputs.candidate }}
+      candidate: ${{ needs.staging.outputs.model_uri }}
       reference: ${{ inputs.reference }}
