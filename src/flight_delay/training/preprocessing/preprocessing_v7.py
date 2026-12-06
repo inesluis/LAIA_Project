@@ -43,38 +43,13 @@ CATEGORICAL_FEATURES: List[str] = [
 ]
 
 # Como cada coluna categórica é codificada (ver build_preprocessor).
-# v5: OrdinalEncoder nas colunas com poucas categorias (companhia: 17, estados: 53) e
-# TargetEncoder nas de muitas (aeroportos: ~370, city markets: ~350).
-ORDINAL_FEATURES: List[str] = [
-    'REPORTING_AIRLINE',
-    'ORIGINSTATEFIPS',
-    'DESTSTATEFIPS',
-]
-TARGET_ENCODED_FEATURES: List[str] = [
-    'ORIGINAIRPORTID',
-    'DESTAIRPORTID',
-    'ORIGINCITYMARKETID',
-    'DESTCITYMARKETID',
-]
+# v4: TargetEncoder em todas (a v3 usava OrdinalEncoder em todas).
+ORDINAL_FEATURES: List[str] = []
+TARGET_ENCODED_FEATURES: List[str] = list(CATEGORICAL_FEATURES)
 
-# v6: interações (combinações de colunas), criadas no data_engineering e codificadas com
-# TargetEncoder. O efeito de cada combinação não é a soma dos efeitos individuais
-# (ex.: uma companhia pode atrasar muito num aeroporto e pouco noutro).
-INTERACTIONS: List[tuple[str, List[str]]] = [
-    ('ROUTE', ['ORIGINAIRPORTID', 'DESTAIRPORTID']),             # rota
-    ('AIRLINE_ORIG', ['REPORTING_AIRLINE', 'ORIGINAIRPORTID']),  # companhia no aeroporto de origem
-    ('AIRLINE_DEST', ['REPORTING_AIRLINE', 'DESTAIRPORTID']),    # companhia no aeroporto de destino
-    ('AIRLINE_DEPHOUR', ['REPORTING_AIRLINE', 'CRSDEPHOUR']),    # companhia x hora de partida
-    ('ORIG_MONTH', ['ORIGINAIRPORTID', 'MONTH']),                # sazonalidade do aeroporto (neve, verão)
-    ('ORIG_DEPHOUR', ['ORIGINAIRPORTID', 'CRSDEPHOUR']),         # congestionamento da origem por hora
-    ('DEST_ARRHOUR', ['DESTAIRPORTID', 'CRSARRHOUR']),           # congestionamento do destino por hora
-]
-INTERACTION_FEATURES: List[str] = [name for name, _ in INTERACTIONS]
-TARGET_ENCODED_FEATURES = TARGET_ENCODED_FEATURES + INTERACTION_FEATURES
-CATEGORICAL_FEATURES = CATEGORICAL_FEATURES + INTERACTION_FEATURES
-
-# v7: features e encoding iguais à v6; a única novidade são os pesos por classe
-# (class_sample_weights, no fim do ficheiro), usados no fit do modelo.
+# v7: features e encoding iguais à v4 (a estratégia mais simples; v4, v5 e v6 empataram no CV).
+# A única novidade são os pesos por classe (class_sample_weights, no fim do ficheiro),
+# usados no fit do modelo.
 
 TARGET_COLUMN: str = 'TARGET'
 DELAY_COLUMN: str = 'ARRDELAY'
@@ -413,35 +388,6 @@ def add_cyclic_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _stable_codes(s: pd.Series) -> np.ndarray:
-    """
-    Inteiro estável por valor: igual no treino e na inferência (ao contrário de cat.codes,
-    que depende das categorias presentes em cada dataset).
-    IDs, horas e mês já são inteiros; os códigos de companhia (2 caracteres) passam a inteiro
-    pelos bytes do texto ('AA' -> 16705).
-    """
-    if isinstance(s.dtype, pd.CategoricalDtype) and not pd.api.types.is_integer_dtype(s.cat.categories):
-        lookup = np.array([int.from_bytes(str(c).encode(), 'big') for c in s.cat.categories], dtype='int64')
-        return lookup[s.cat.codes.to_numpy()]
-    return s.astype('int64').to_numpy()
-
-
-def add_interaction_features(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Cria uma coluna por interação em INTERACTIONS: chave = a * 100 000 + b, com a e b os códigos
-    estáveis das duas colunas (todos os b ficam abaixo de 100 000: IDs de aeroporto têm 5 dígitos,
-    códigos de companhia < 65 536, horas e mês < 25).
-    Guardada como category: a rota tem ~7000 valores -> códigos int16, ~4x menos memória que int64.
-    Requer CRSDEPHOUR/CRSARRHOUR já calculados.
-    """
-    new_cols = {}
-    for name, (col_a, col_b) in INTERACTIONS:
-        a, b = _stable_codes(df[col_a]), _stable_codes(df[col_b])
-        assert b.max() < 100_000, f"{col_b} tem valores >= 100 000; a chave de {name} colidiria"
-        new_cols[name] = pd.Categorical(a * 100_000 + b)
-    return df.assign(**new_cols)
-
-
 def data_engineering(df: pd.DataFrame) -> pd.DataFrame:
     df = _sort_chronologically(df)
     df = add_history_features(df)
@@ -459,7 +405,6 @@ def data_engineering(df: pd.DataFrame) -> pd.DataFrame:
     df['CRSARRMINUTE'] = df['CRSARRMINUTE'].astype("int64")
     df.drop(columns=['CRSDEPTIME','CRSARRTIME'],inplace=True)
     df = add_cyclic_features(df)
-    df = add_interaction_features(df)
     return df
 
 # calcular features com informação de voos anteriores (com classes ou atraso médio(continuo)) - fazer diferentes médias eventualmente (3 a 10 voos por exemplo)
@@ -551,7 +496,7 @@ def class_sample_weights(y: pd.Series, alpha: float) -> np.ndarray:
     v7: peso de cada amostra para compensar o desbalanceamento das classes.
     Peso da classe c = (1 / (K * freq_c)) ** alpha, com K o nº de classes e freq_c a frequência
     de c no y recebido (calcular só com o y de treino, para não usar informação da validação/teste):
-      - alpha = 0 -> todos os pesos 1 (igual à v6, sem pesos);
+      - alpha = 0 -> todos os pesos 1 (igual à v4, sem pesos);
       - alpha = 1 -> 'balanced' do scikit-learn (cada classe pesa o mesmo no total);
       - valores intermédios -> compensação parcial (alpha é otimizado no finetune).
     Os pesos são normalizados para média 1: a soma dos pesos (que o XGBoost usa no

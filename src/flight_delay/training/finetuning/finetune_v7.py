@@ -3,7 +3,8 @@ finetune_v7.py
 
 Otimização de hiperparâmetros do XGBoost (Optuna + TimeSeriesSplit) com o pré-processamento v7.
 Também otimiza o smooth do TargetEncoder e o expoente dos pesos por classe (class_weight_alpha).
-Diferença para a v6: o modelo é treinado com sample_weight = (1/freq da classe)^alpha.
+Pré-processamento igual ao da v4. Diferença para a v4: o modelo é treinado com
+sample_weight = (1/freq da classe)^alpha.
 No fim, os melhores parâmetros são guardados em best_params_v7.json, que o train_v7.py lê.
 
 Correr a partir de qualquer pasta com:  python src/flight_delay/training/finetuning/finetune_v7.py
@@ -69,14 +70,14 @@ N_TRIALS = int(os.environ.get("N_TRIALS", 10))
 # treino final em CPU (train_v7.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
 
-# Trials postos na fila no início: o melhor trial da v6 (trial 32, F1 0.3814) com pesos a meio
-# (alpha=0.5) e totalmente balanceados (alpha=1). Comparam diretamente com a v6 (alpha=0) com
-# os mesmos hiperparâmetros, e dão ao TPE pontos de partida conhecidos.
-V6_BEST = {"n_estimators": 250, "max_depth": 13, "learning_rate": 0.3726, "subsample": 0.4101,
-           "colsample_bytree": 0.4082, "reg_alpha": 0.0728, "reg_lambda": 0.0899, "smooth": 210.39}
+# Trials postos na fila no início: o melhor trial da v4 (trial 52, F1 0.3854) com pesos a meio
+# (alpha=0.5) e totalmente balanceados (alpha=1). Comparam diretamente com a v4 (alpha=0) com
+# os mesmos hiperparâmetros e o mesmo pré-processamento, e dão ao TPE pontos de partida conhecidos.
+V4_BEST = {"n_estimators": 250, "max_depth": 16, "learning_rate": 0.45, "subsample": 0.33,
+           "colsample_bytree": 0.35, "reg_alpha": 0.0728, "reg_lambda": 0.0899, "smooth": 210.39}
 INITIAL_TRIALS = [
-    {**V6_BEST, "class_weight_alpha": 0.5},
-    {**V6_BEST, "class_weight_alpha": 1.0},
+    {**V4_BEST, "class_weight_alpha": 0.5},
+    {**V4_BEST, "class_weight_alpha": 1.0},
 ]
 
 
@@ -129,7 +130,7 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
     def objective(trial: optuna.Trial) -> float:
         params = {
             # Espaço largo de propósito: com pesos, o óptimo pode deixar de estar no lr alto /
-            # árvores fundas da v6 (que podiam estar a compensar o desbalanceamento)
+            # árvores fundas da v4/v5/v6 (que podiam estar a compensar o desbalanceamento)
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
             "max_depth": trial.suggest_int("max_depth", 4, 18),
             "learning_rate": trial.suggest_float("learning_rate", 0.03, 0.5, log=True),

@@ -209,7 +209,7 @@ def train(df, best_params: dict, dataset_name: str):
     # O smooth é do TargetEncoder (pré-processador); o resto é do XGBoost.
     # Sem smooth no JSON (ex.: parâmetros de uma versão sem TargetEncoder) usa-se o 'auto'.
     smooth = best_params.get("smooth", "auto")
-    # v7: expoente dos pesos por classe (sem ele no JSON, 0 = sem pesos, como na v6)
+    # v7: expoente dos pesos por classe (sem ele no JSON, 0 = sem pesos, como na v4)
     alpha = best_params.get("class_weight_alpha", 0.0)
     non_xgb_params = {"smooth", "class_weight_alpha"}
     xgb_params = {k: v for k, v in best_params.items() if k not in non_xgb_params}
