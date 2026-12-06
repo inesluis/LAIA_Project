@@ -1,0 +1,138 @@
+# Serviço de inferência: classificação da severidade de atrasos de voos
+
+# RASCUNHO: versão com features de histórico. Usa funções que ainda não existem
+# (compute_history, history_queries, load_history, save_history, count_missing_history)
+# e só corre depois de serem criadas.
+
+import logging
+import time
+from contextlib import asynccontextmanager
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+# Funções partilhadas com o treino (a criar em src/flight_delay/features/): o treino e o
+# serving calculam o histórico com o mesmo código, para as features não divergirem.
+from flight_delay.features.history import compute_history, history_queries
+
+from . import metrics
+from .config import MODEL_URI
+from .features_alterado import build_features, to_model_types
+from .model_loader import load_model
+from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
+from .storage import load_history, save_history, save_labels, save_predictions
+
+# logger do uvicorn: as mensagens aparecem no "docker logs"
+logger = logging.getLogger("uvicorn.error")
+
+VALID_LABELS = {"on_time", "moderate_delay", "severe_delay"}
+# Target do treino: 0/1/2 -> rótulos pedidos pelos docentes. Texto passa tal e qual.
+# shortcut: só inteiros ("0"), não floats ("0.0"); alargar se o modelo devolver floats.
+NUMERIC_TO_LABEL = {"0": "on_time", "1": "moderate_delay", "2": "severe_delay"}
+# Dias de histórico lidos da BD em cada pedido: chegam para as janelas de 50 voos
+# e para o "hoje/ontem" das features de contexto.
+HISTORY_DAYS = 30
+state = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # carrega o modelo uma única vez (no arranque) e não em cada pedido
+    state["model"] = load_model()
+    # assinatura do modelo no MLflow (colunas e tipos que aceita); o dummy não tem
+    metadata = getattr(state["model"], "metadata", None)
+    state["schema"] = metadata.get_input_schema() if metadata else None
+    metrics.MODEL_INFO.labels(MODEL_URI or "dummy").set(1)
+    yield
+    state.clear()
+
+app = FastAPI(title="Flight Delay Severity API", lifespan=lifespan)
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    path = request.url.path
+    if path not in metrics.TRACKED_PATHS:
+        return await call_next(request)
+    start = time.perf_counter()
+    status = 500  # fica assim se houver uma exceção não tratada
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        metrics.REQUESTS.labels(path, str(status)).inc()
+        metrics.LATENCY.labels(path).observe(time.perf_counter() - start)
+
+@app.get("/metrics")
+def prometheus_metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model_loaded": "model" in state}
+
+
+def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
+    # Features de histórico dos voos do pedido, calculadas só com os voos cujo resultado
+    # já chegou ao /labels (os que estão no histórico da BD).
+    # - mesma regra do treino: só contam voos que aterraram antes da partida prevista;
+    # - histórico separado por mode (a sandbox nunca entra no live); sem mode -> sem histórico;
+    # - devolve o mesmo índice do df: nenhum voo é apagado nem reordenado.
+    queries = history_queries(df)  # chaves de grupo + partida prevista em UTC
+    try:
+        landed = load_history(mode, before=queries["SCHED_DEP_UTC"].max(), days=HISTORY_DAYS)
+    except Exception:
+        # A BD falhar não pode impedir a previsão: segue com o histórico vazio
+        # (features a NaN, que o XGBoost trata como valor em falta).
+        metrics.STORAGE_ERRORS.inc()
+        logger.exception("erro a ler o histórico; features de histórico a NaN")
+        landed = None
+    return compute_history(queries, landed)
+
+
+@app.post("/classify", response_model=ClassifyResponse)
+def classify(req: ClassifyRequest):
+    logger.info("classify request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.instances))
+
+    # devolve lista vazia (um rótulo por registo = zero rótulos).
+    if not req.instances:
+        return ClassifyResponse(classifications=[])
+
+    # uma linha por registo, pela ordem recebida -> ordem preservada.
+    df = pd.DataFrame([r.model_dump() for r in req.instances])
+
+    try:
+        features = build_features(df)          # campos do pedido com os nomes do treino
+        history = history_features(df, req.mode)
+        features = features.join(history)      # junta pelo índice -> mesma ordem do pedido
+        # tipos exatos da assinatura (o MLflow recusa, por ex., int64 onde espera int32)
+        features = to_model_types(features, state["schema"])
+        # horas, MILESPERMINUTE e cíclicas são calculadas dentro do modelo (v8, code_paths)
+        preds = [str(p) for p in state["model"].predict(features)]
+        preds = [NUMERIC_TO_LABEL.get(p, p) for p in preds]
+    except Exception:
+        # nunca expor o traceback ao cliente, mas registá-lo no "docker logs".
+        logger.exception("erro na inferência request_id=%s", req.request_id)
+        raise HTTPException(status_code=500, detail="Erro interno na inferência.")
+
+    if len(preds) != len(req.instances) or not set(preds) <= VALID_LABELS:
+        raise HTTPException(status_code=500, detail="Saída do modelo inválida.")
+
+    save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
+    metrics.count_classes(metrics.PREDICTIONS, req.mode, preds)
+    # voos previstos sem histórico (arranque a frio, grupos com poucos pedidos):
+    # mostra no Grafana quanto as features de histórico diferem das do treino
+    metrics.count_missing_history(req.mode, history)
+
+    return ClassifyResponse(classifications=preds)
+
+@app.post("/labels")
+def labels(req: LabelsRequest):
+    # Guardar (por request_id, separando sandbox de live) é preciso para a monitorização.
+    logger.info("labels request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.labels))
+    save_labels(req.request_id, req.mode, req.labels, req.outcomes)
+    # Junta cada resultado ao voo guardado em predictions e acrescenta-o ao histórico
+    # (chegada real em UTC, ARR_DELAY, TARGET). Só entram voos com ARR_DELAY, com as
+    # mesmas regras do clean_flight_data do treino. A partir daqui contam para os pedidos seguintes.
+    save_history(req.request_id, req.mode, req.outcomes)
+    metrics.count_classes(metrics.LABELS, req.mode, req.labels)
+    return {"status": "received"}

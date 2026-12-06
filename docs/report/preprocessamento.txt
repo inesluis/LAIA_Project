@@ -1,5 +1,5 @@
 Criação docs: 17/11
-Ultima atualização: 01/12
+Ultima atualização: 06/12
 
 ## V1
 
@@ -99,3 +99,51 @@ Alterações face à V5:
 
 INTERACTION_FEATURES: List[str] = [ 'ROUTE', 'AIRLINE_ORIG', 'AIRLINE_DEST', 'AIRLINE_DEPHOUR', 'ORIG_MONTH', 'ORIG_DEPHOUR', 'DEST_ARRHOUR' ]
 TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID' ] + INTERACTION_FEATURES
+
+
+## V8
+
+Alterações face à V7:
+- Mesmas features, encoding e parâmetros que a V7 (train_v8 usa o best_params_v7.json). Muda só ONDE se calculam as features por linha: horas e minutos previstos, MILESPERMINUTE e cíclicas.
+- Essas features saem do data_engineering e passam a ser o primeiro passo do pipeline sklearn (src/flight_delay/training/pipeline_steps/row_features.py, FunctionTransformer). O data_engineering fica só com o que depende de outros voos (histórico) e já não apaga CRSDEPTIME/CRSARRTIME, que o pipeline precisa.
+- Motivo: na V7 estas contas estavam duplicadas no serving (src/flight_delay/serving/features.py), com o risco de as duas versões divergirem. Na V8 vão dentro do modelo e a serving deixa de as calcular.
+- O pickle do modelo só guarda a referência à função (pipeline_steps.row_features.add_row_features), não o código. Por isso o train_v8 passa code_paths=[pipeline_steps/] ao log_model: a pasta é copiada para dentro do artefacto (code/pipeline_steps/) e o MLflow põe-na no sys.path ao carregar o modelo. Cada versão do modelo leva a cópia do código com que foi treinada.
+- O pipeline_steps/ só pode importar bibliotecas que existem na imagem da API (numpy, pandas, scikit-learn) e não pode importar outros módulos do projeto.
+- O modelo passa a receber só as colunas que usa (MODEL_INPUT_COLUMNS no train_v8), que são também a assinatura no MLflow: as colunas que a serving tem de enviar.
+- Pequena diferença: CRSELAPSEDTIME em falta, zero ou negativo dá MILESPERMINUTE = NaN em vez de divisão por zero. No treino estes voos já são removidos pelo clean_flight_data, por isso não muda nada.
+- Verificação: com dados sintéticos, as 58 colunas do modelo e o predict_proba são iguais aos da V7. Um modelo guardado com code_paths carrega num processo sem o repositório no sys.path; sem code_paths falha com "No module named 'pipeline_steps'". No treino com o dataset completo as métricas devem dar iguais às da V7.
+
+
+## Trabalho futuro: features de histórico com dados live (atraso das labels)
+
+Problema:
+- No offline, um voo j entra no histórico do voo i quando já aterrou antes da partida prevista de i (real_arr_j < sched_dep_i). O dataset completo serve ao mesmo tempo de consultas (voos a prever) e de histórico (voos já aterrados).
+- No live, o resultado de um voo só se sabe quando chega ao /labels. A condição real passa a ser: label do voo j recebida antes do pedido de previsão do voo i.
+- Observado no leaderboard: as labels chegam entre 1 e 10 horas depois do pedido. Há portanto várias horas de voos que já aterraram mas cujo resultado ainda não se conhece no momento da previsão, e que o treino usava.
+
+Consequências (features calculadas como no treino, mas com a informação disponível no live):
+- ORIG_PCT_DELAYED_TODAY: a mais afetada; para voos da manhã ou início da tarde fica quase sempre vazia ou calculada com muito poucos voos.
+- Janelas curtas (*_LAST5, *_LAST10): no treino cobrem os últimos minutos num aeroporto movimentado; no live cobrem voos com várias horas e deixam de captar o estado atual da rede.
+- *_MEANDELAY_DIFF5_w: passa a medir uma tendência antiga.
+- ORIG_PCT_DELAYED_YESTERDAY, *_LAST50 e DEPHOUR_MEANDELAY_ALL: pouco afetadas.
+- Risco: o modelo dá peso a features que no live têm outro significado, e o desempenho no live fica abaixo do da validação sem nenhum erro visível.
+
+Proposta (simular no treino o atraso das labels):
+- Em vez de "aterrou antes da partida", usar "a label já tinha chegado no momento do pedido". O algoritmo do _rolling_landed não muda; mudam só os dois instantes que recebe:
+    - instante em que o voo j passa a contar: pedido_j + atraso_label_j (e nunca antes de real_arr_j), em vez de real_arr_j;
+    - instante da consulta do voo i: pedido_i, em vez de sched_dep_i;
+    - com pedido = sched_dep - antecedência do pedido.
+- O atraso da label deve ser sorteado por voo a partir da distribuição observada no live (e não um valor fixo), para que as features fiquem tão desatualizadas no treino como no live. Na falta de melhor, uniforme entre 1 e 10 horas; em caso de dúvida, errar para atrasos maiores (o modelo fica mais conservador mas nunca depende de informação que não existe no live).
+- No serving, o histórico passa a ser simplesmente os voos com label recebida antes do pedido. Isto implica:
+    - guardar numa tabela, quando chegam as labels, o voo (dados do pedido) já junto com o resultado (ARR_DELAY, TARGET, hora de chegada real em UTC, hora de receção da label), separando sandbox de live;
+    - separar no código as consultas do histórico (ex.: compute_history(queries, landed)), para usar a mesma função no treino (compute_history(df, df)) e no serving (voos do pedido + histórico lido da BD), sem apagar nem reordenar os voos do pedido;
+    - um teste de paridade: para um dia do dataset offline, calcular as features das duas formas e confirmar que dão o mesmo resultado.
+
+Antes de implementar, falta medir com os dados guardados na BD de monitorização:
+- a antecedência dos pedidos (partida prevista em UTC - hora do pedido);
+- se o atraso das labels depende da duração do voo (labels enviadas pouco depois de aterrar -> modelar como real_arr + pequeno atraso) ou não (envio em lotes -> modelar como pedido + atraso de 1 a 10 horas);
+- se a sandbox se comporta como o live.
+
+Validação:
+- Comparar dois modelos: com as features de histórico (com o atraso simulado) e sem elas (V4 sem HISTORY_FEATURES). Se a diferença for pequena, a opção mais robusta é retirar as features de histórico do modelo de serving.
+- Ver a importância das features depois de simular o atraso: é provável que ORIG_PCT_DELAYED_TODAY e as janelas de 5 voos deixem de contribuir e possam ser retiradas.
