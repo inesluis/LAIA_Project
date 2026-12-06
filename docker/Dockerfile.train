@@ -3,19 +3,24 @@ FROM python:3.11-slim
 
 # 1. impede o Python de criar ficheiros .pyc e pastas __pycache__
 # 2. faz com que o print() e os logs saiam logo, sem ficarem guardados num buffer
-ENV PYTHONDONTWRITEBYTECODE=1 \  
+# DATA_PATH: dataset v2 (v2 em diante); o train_v1 usa o v1 (ver docker-compose.train.yaml)
+ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DATA_PATH=/app/data/dataset_completo.v1.parquet
+    DATA_PATH=/app/data/dataset_completo.v2.parquet
 
 WORKDIR /app
 
 COPY requirements.lock.txt .
 RUN pip install --no-cache-dir -r requirements.lock.txt
 
-COPY src/flight_delay/training ./training
-WORKDIR /app/training
+# Mesma estrutura de pastas do repositório: os scripts encontram a raiz com parents[2]
+COPY src/flight_delay/training ./src/flight_delay/training
+WORKDIR /app/src/flight_delay/training
 
 RUN useradd --create-home appuser
 USER appuser
 
-CMD ["python", "train_v1.py"]
+# Uma só imagem para todas as versões: o script é o argumento do "run", ex.:
+#   docker compose -f docker/docker-compose.train.yaml run --rm train train_v7.py
+ENTRYPOINT ["python"]
+CMD ["train_v6.py"]

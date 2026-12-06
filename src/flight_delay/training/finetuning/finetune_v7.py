@@ -130,10 +130,12 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
     def objective(trial: optuna.Trial) -> float:
         params = {
             # Espaço largo de propósito: com pesos, o óptimo pode deixar de estar no lr alto /
-            # árvores fundas da v4/v5/v6 (que podiam estar a compensar o desbalanceamento)
+            # árvores fundas da v4/v5/v6 (que podiam estar a compensar o desbalanceamento).
+            # Sem lr < 0.1 nem depth < 8: foram claramente piores em todas as versões e
+            # tornavam a procura (que começa do zero) mais lenta.
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
-            "max_depth": trial.suggest_int("max_depth", 4, 18),
-            "learning_rate": trial.suggest_float("learning_rate", 0.03, 0.5, log=True),
+            "max_depth": trial.suggest_int("max_depth", 8, 18),
+            "learning_rate": trial.suggest_float("learning_rate", 0.1, 0.5, log=True),
             "subsample": trial.suggest_float("subsample", 0.3, 1.0),
             "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
             "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
