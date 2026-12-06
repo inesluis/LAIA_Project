@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import optuna
 import pandas as pd
-from sklearn.metrics import f1_score
+from sklearn.metrics import f1_score, precision_recall_fscore_support
 from sklearn.model_selection import TimeSeriesSplit
 from xgboost import XGBClassifier
 
@@ -65,7 +65,7 @@ STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
 STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 
 N_SPLITS = 4
-N_TRIALS = int(os.environ.get("N_TRIALS", 10))
+N_TRIALS = int(os.environ.get("N_TRIALS", 35))
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
 # treino final em CPU (train_v7.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
@@ -79,6 +79,9 @@ INITIAL_TRIALS = [
     {**V4_BEST, "class_weight_alpha": 0.5},
     {**V4_BEST, "class_weight_alpha": 1.0},
 ]
+
+# Nomes das classes do TARGET (0/1/2), para as métricas por classe
+CLASS_NAMES = ["on_time", "moderate_delay", "severe_delay"]
 
 
 # ==============================================================================
@@ -134,7 +137,7 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             # Sem lr < 0.1 nem depth < 8: foram claramente piores em todas as versões e
             # tornavam a procura (que começa do zero) mais lenta.
             "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
-            "max_depth": trial.suggest_int("max_depth", 8, 18),
+            "max_depth": trial.suggest_int("max_depth", 4, 18),
             "learning_rate": trial.suggest_float("learning_rate", 0.1, 0.5, log=True),
             "subsample": trial.suggest_float("subsample", 0.3, 1.0),
             "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
@@ -154,6 +157,7 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
         alpha = trial.suggest_float("class_weight_alpha", 0.0, 1.0)
 
         fold_scores = []
+        fold_class_metrics = []  # por fold: matriz 3x3 (precisão, recall, F1) x classe
         print(f"\n[Trial {trial.number + 1}] A iniciar avaliação com {n_splits} folds temporais...")
 
         for fold, (train_idx, val_idx) in enumerate(tscv.split(X_dev)):
@@ -174,13 +178,26 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             model = XGBClassifier(**params)
             model.fit(X_tr_proc, y_tr, sample_weight=class_sample_weights(y_tr, alpha))
 
-            score = f1_score(y_va, model.predict(X_va_proc), average="macro")
+            y_pred = model.predict(X_va_proc)
+            score = f1_score(y_va, y_pred, average="macro")
             fold_scores.append(score)
+            # Métricas por classe com as mesmas previsões (custo desprezável face ao treino)
+            precision, recall, f1_class, _ = precision_recall_fscore_support(
+                y_va, y_pred, labels=[0, 1, 2], zero_division=0)
+            fold_class_metrics.append(np.vstack([precision, recall, f1_class]))
             print(f"  └─ Fold {fold + 1}/{n_splits} concluído em {time.time() - t_fold_start:.1f}s | F1-macro: {score:.4f}")
+            for name, values in (("precisão", precision), ("recall", recall), ("F1", f1_class)):
+                print(f"       {name:9s}" + " | ".join(f"{c}: {v:.3f}" for c, v in zip(CLASS_NAMES, values)))
 
             # Libertar as cópias deste fold antes do seguinte (RAM e memória da GPU)
-            del X_tr, X_va, X_tr_proc, X_va_proc, model, preprocessor
+            del X_tr, X_va, X_tr_proc, X_va_proc, model, preprocessor, y_pred
             gc.collect()
+
+        # Média dos folds guardada na study: consultável no optuna-dashboard e no trials_dataframe()
+        mean_metrics = np.mean(fold_class_metrics, axis=0)
+        for row, metric in enumerate(("precision", "recall", "f1")):
+            for col, name in enumerate(CLASS_NAMES):
+                trial.set_user_attr(f"{metric}_{name}", round(float(mean_metrics[row, col]), 4))
 
         return float(np.mean(fold_scores))
 
@@ -225,6 +242,10 @@ def run_study(objective, n_trials: int = N_TRIALS, storage: str = STORAGE, study
             f"Score Médio: {value} | Melhor até agora: {study.best_value:.4f}\n"
             f"Duração deste Trial: {trial_duration:.1f}s | Tempo Total Decorrido: {format_elapsed(time.time() - start)}"
         )
+        # Trials falhados não têm métricas guardadas
+        if all(f"recall_{c}" in trial.user_attrs for c in CLASS_NAMES):
+            print("Recall médio por classe: " + " | ".join(
+                f"{c}: {trial.user_attrs[f'recall_{c}']:.3f}" for c in CLASS_NAMES))
         print("─" * 70)
 
     print("=" * 70)
