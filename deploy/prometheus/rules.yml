@@ -55,3 +55,37 @@ groups:
         for: 30m
         annotations:
           summary: "Quase todas as previsões na mesma classe em {{ $labels.env }}"
+
+  # Qualidade e drift: vêm do exportador (src/flight_delay/monitoring/exporter.py),
+  # que só avalia dias completos (as labels chegam 1 a 10,5 h depois).
+  - name: qualidade
+    rules:
+      - alert: F1GlobalEmQueda
+        expr: flights_macro_f1{scope="global"} < 0.85 * (flights_macro_f1{scope="global"} offset 1d)
+        annotations:
+          summary: "macro-F1 de {{ $labels.env }} desceu mais de 15 % face ao dia anterior"
+      - alert: SubgrupoDegradado
+        # companhia ou origem >0,10 abaixo do global, só com 200+ voos (menos oscila demais)
+        expr: >-
+          flights_macro_f1{scope=~"carrier|origin"}
+            < on (env) group_left () (flights_macro_f1{scope="global"} - 0.10)
+          and on (env, scope, group) flights_macro_f1_flights >= 200
+        annotations:
+          summary: "{{ $labels.scope }} {{ $labels.group }} em {{ $labels.env }} com macro-F1 muito abaixo do global"
+      - alert: RecallBaixoEmAtrasos
+        expr: flights_recall{classe=~"moderate_delay|severe_delay"} < 0.10
+        annotations:
+          summary: "O modelo quase não apanha a classe {{ $labels.classe }} em {{ $labels.env }}"
+      - alert: DriftNasEntradas
+        expr: flights_feature_psi > 0.25
+        annotations:
+          summary: "{{ $labels.feature }} mudou muito face à referência em {{ $labels.env }} (PSI > 0,25)"
+      - alert: ExportadorEmBaixo
+        expr: up{job="flight-exporter"} == 0
+        for: 10m
+        annotations:
+          summary: "O exportador de qualidade de {{ $labels.env }} não responde"
+      - alert: ExportadorSemAtualizar
+        expr: time() - flights_exporter_last_success_seconds > 1800
+        annotations:
+          summary: "O exportador de {{ $labels.env }} responde mas não atualiza os números há mais de 30 min"
