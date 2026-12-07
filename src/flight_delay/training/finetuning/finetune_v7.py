@@ -65,7 +65,7 @@ STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
 STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 
 N_SPLITS = 4
-N_TRIALS = int(os.environ.get("N_TRIALS", 35))
+N_TRIALS = int(os.environ.get("N_TRIALS", 15))
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
 # treino final em CPU (train_v7.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
@@ -78,6 +78,17 @@ V4_BEST = {"n_estimators": 250, "max_depth": 16, "learning_rate": 0.45, "subsamp
 INITIAL_TRIALS = [
     {**V4_BEST, "class_weight_alpha": 0.5},
     {**V4_BEST, "class_weight_alpha": 1.0},
+]
+
+# Fase 2 (a partir do #40): os melhores trials (#30/#31, F1 0.4600) estavam no limite de baixo
+# de learning_rate, max_depth e smooth. Testa-se o #31 com metade do learning_rate e o dobro das
+# árvores (mesmo "passo total"), e o #31 com max_depth 3.
+V7_BEST = {"n_estimators": 750, "max_depth": 4, "learning_rate": 0.1194, "subsample": 0.4754,
+           "colsample_bytree": 0.7034, "reg_alpha": 0.0181, "reg_lambda": 0.1056, "smooth": 4.3457,
+           "class_weight_alpha": 0.6899}
+INITIAL_TRIALS += [
+    {**V7_BEST, "learning_rate": 0.06, "n_estimators": 1500},
+    {**V7_BEST, "max_depth": 3},
 ]
 
 # Nomes das classes do TARGET (0/1/2), para as métricas por classe
@@ -136,12 +147,12 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
             # árvores fundas da v4/v5/v6 (que podiam estar a compensar o desbalanceamento).
             # Sem lr < 0.1 nem depth < 8: foram claramente piores em todas as versões e
             # tornavam a procura (que começa do zero) mais lenta.
-            "n_estimators": trial.suggest_int("n_estimators", 100, 1000, step=50),
-            "max_depth": trial.suggest_int("max_depth", 4, 18),
-            "learning_rate": trial.suggest_float("learning_rate", 0.1, 0.5, log=True),
-            "subsample": trial.suggest_float("subsample", 0.3, 1.0),
+            "n_estimators": trial.suggest_int("n_estimators", 100, 2000, step=50),
+            "max_depth": trial.suggest_int("max_depth", 2, 18),
+            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.5, log=True),
+            "subsample": trial.suggest_float("subsample", 0.2, 1.0),
             "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
+            "reg_alpha": trial.suggest_float("reg_alpha", 1e-4, 10.0, log=True),
             "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 10.0, log=True),
             "objective": "multi:softprob",
             "eval_metric": "mlogloss",
@@ -152,7 +163,7 @@ def make_objective(X_dev: pd.DataFrame, y_dev: pd.Series, n_splits: int = N_SPLI
         }
         # Parâmetro do TargetEncoder (pré-processador), não do XGBoost: fica fora do params.
         # Valores baixos confiam na média de cada categoria; altos puxam-na para a média global.
-        smooth = trial.suggest_float("smooth", 1.0, 1000.0, log=True)
+        smooth = trial.suggest_float("smooth", 0.1, 1000.0, log=True)
         # Também fora do params: expoente dos pesos por classe (0 = sem pesos, 1 = 'balanced')
         alpha = trial.suggest_float("class_weight_alpha", 0.0, 1.0)
 

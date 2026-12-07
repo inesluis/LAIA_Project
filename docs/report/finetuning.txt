@@ -1,0 +1,160 @@
+Criação docs: 06/12
+Ultima atualização: 07/12
+
+# Fine tuning: alterações ao espaço de procura por versão
+
+Este documento regista, para cada versão do fine tuning, que espaço de procura foi usado em cada intervalo de trials e porque mudou. O espaço de cada trial foi lido diretamente das studies do Optuna (cada trial guarda os intervalos com que foi corrido, em bts_xgboost_optimization.db); o motivo das alterações vem do histórico do git e das conclusões tiradas em cada fase.
+
+## Configuração comum
+
+- Otimização com Optuna (sampler TPE). Os primeiros ~10 trials de cada study são aleatórios; a partir daí o TPE usa os resultados anteriores para escolher os seguintes.
+- Validação com TimeSeriesSplit de 4 folds, só no período de desenvolvimento (2022 e 1.º semestre de 2023). O 2.º semestre de 2023 é o teste cego e nunca entra no fine tuning.
+- Métrica otimizada: F1-score macro (média dos 4 folds). Os valores neste documento são todos de validação (CV), não de teste.
+- Cada versão tem a sua study (xgboost_timeseries_f1_vN). Uma study pode ser retomada: cada execução acrescenta N_TRIALS trials aos existentes, e a seed do sampler muda com o nº de trials já feitos para não repetir os mesmos parâmetros.
+- O pré-processador é ajustado dentro de cada fold (sem fuga de informação). A partir da v4 o smooth do TargetEncoder também é otimizado.
+- Parâmetros sempre com o mesmo intervalo: reg_alpha e reg_lambda 0.001–10 (log), n_estimators com passo 50. Nas tabelas só aparecem os que mudam.
+
+## V1 (study xgboost_timeseries_f1)
+
+51 trials (#0–#50, 01/11), 1 falhado. Melhor: 0.3435 (#45).
+- Espaço: learning_rate 0.01–0.2 (log), max_depth 4–10, n_estimators 100–350, subsample e colsample_bytree 0.6–1.
+- Corrido sobre o dataset_completo_limpo.v3.csv com o preprocessing_v1.
+
+## V2 (study xgboost_timeseries_f1_v2)
+
+55 trials, melhor: 0.3738 (#51).
+
+| Trials | Datas | Espaço | Melhor da fase |
+|---|---|---|---|
+| #0–#44 | 24/11–25/11 | igual à V1 | 0.3621 (#44) |
+| #45–#54 | 26/11 | learning_rate 0.01–0.3, max_depth 4–13 | 0.3738 (#51) |
+
+- #45: alargados o learning_rate (máx. 0.2 → 0.3) e o max_depth (máx. 10 → 13), porque os melhores trials estavam junto aos limites. Melhorou cerca de 1 centésima.
+- 2 trials falhados e 2 que ficaram em RUNNING: são execuções interrompidas (o fine tuning chegou a desligar o PC por falta de memória), não afetam os restantes.
+- A V3 não teve fine tuning próprio: o train_v3 usou o best_params_v2.json.
+
+## V2 com early stopping (study xgboost_timeseries_f1_v2_es)
+
+20 trials (#0–#19, 26/11), melhor: 0.3548 (#14).
+- Teste com early stopping, com um espaço mais largo: learning_rate 0.05–0.35, max_depth 4–15, n_estimators 100–1000.
+- Resultados inferiores à V2 sem early stopping (0.3548 vs 0.3738). A abordagem foi abandonada, mas o espaço mais largo passou a ser o ponto de partida da V4 em diante.
+
+## V4 (study xgboost_timeseries_f1_v4) - TargetEncoder em todas as categóricas
+
+61 trials, melhor: 0.3854 (#52).
+
+| Trials | Datas | Espaço | Melhor da fase |
+|---|---|---|---|
+| #0–#37 | 01/12–02/12 | learning_rate 0.05–0.35, max_depth 4–15, subsample/colsample 0.6–1, smooth 1–1000 | 0.3758 (#30) |
+| #38–#50 | 02/12 | subsample/colsample 0.5–1 | 0.3794 (#50) |
+| #51–#60 | 05/12 | learning_rate 0.2–0.5, max_depth 10–18, subsample/colsample 0.3–0.8 | 0.3854 (#52) |
+
+- #38: subsample e colsample_bytree com mínimo 0.6 → 0.5, porque os melhores trials estavam no limite de baixo.
+- #51: fase final, com o mesmo espaço na V4, V5 e V6 para as três serem comparáveis (ver "Fase final comum"). Os 2 primeiros trials são os trials comuns fixos (#51 e #52).
+- 2 trials falhados na primeira fase (execuções interrompidas).
+
+## V5 (study xgboost_timeseries_f1_v5) - OrdinalEncoder nas categóricas com poucas categorias, TargetEncoder nas restantes
+
+61 trials, melhor: 0.3858 (#59).
+
+| Trials | Datas | Espaço | Melhor da fase |
+|---|---|---|---|
+| #0–#50 | 03/12 | learning_rate 0.05–0.35, max_depth 4–15, subsample/colsample 0.45–1, smooth 1–1000 | 0.3783 (#49) |
+| #51–#60 | 05/12 | learning_rate 0.2–0.5, max_depth 10–18, subsample/colsample 0.3–0.8 | 0.3858 (#59) |
+
+- A V5 já começou com subsample/colsample a partir de 0.45, com base no que se viu na V4.
+- #51: fase final comum; trials fixos em #51 e #52.
+
+## V6 (study xgboost_timeseries_f1_v6) - V5 + 7 interações entre colunas com TargetEncoder
+
+60 trials, melhor: 0.3849 (#54).
+
+| Trials | Datas | Espaço | Melhor da fase |
+|---|---|---|---|
+| #0–#29 | 04/12 | learning_rate 0.05–0.35, max_depth 4–15, subsample/colsample 0.5–1, smooth 1–1000 | 0.3717 (#27) |
+| #30–#49 | 04/12–05/12 | learning_rate 0.1–0.38, subsample/colsample 0.4–1 | 0.3815 (#41) |
+| #50–#59 | 06/12 | learning_rate 0.2–0.5, max_depth 10–18, subsample/colsample 0.3–0.8 | 0.3849 (#54) |
+
+- #30: learning_rate e subsample/colsample alargados, porque os melhores trials continuavam junto aos limites (learning_rate alto, subsampling forte). Foi esta melhoria que levou a repetir a fase final nas três versões.
+- #50: fase final comum; trials fixos em #50 e #51.
+
+## Fase final comum (V4, V5, V6)
+
+Para comparar as três estratégias de encoding com o mesmo procedimento, cada uma correu mais 10 trials com o mesmo espaço (learning_rate 0.2–0.5 log, max_depth 10–18, subsample/colsample 0.3–0.8; o resto igual), ficando com ~60 trials cada.
+
+Os 2 primeiros trials desta fase são iguais nas três versões (trials comuns, postos na fila com enqueue_trial). Com os hiperparâmetros fixos, a única diferença entre versões é o pré-processamento:
+- Fixo 1: o melhor trial da V6 até então (learning_rate 0.3726, max_depth 13, subsample 0.4101, colsample 0.4082, n_estimators 250).
+- Fixo 2: um ponto já fora dos limites antigos (learning_rate 0.45, max_depth 16, subsample 0.33, colsample 0.35, n_estimators 250).
+- Em ambos: reg_alpha 0.0728, reg_lambda 0.0899, smooth 210.39.
+
+| Versão | Fixo 1 | Fixo 2 | Melhor da study |
+|---|---|---|---|
+| V4 | 0.3820 | 0.3854 | 0.3854 |
+| V5 | 0.3813 | 0.3838 | 0.3858 |
+| V6 | 0.3808 | 0.3848 | 0.3849 |
+
+Conclusões:
+- As três estratégias de encoding ficaram praticamente empatadas (diferença < 0.001 no melhor trial). Nos trials comuns, a V4 é a melhor nos dois.
+- As interações da V6 não trouxeram ganho e tornam o modelo mais pesado.
+- O ganho veio dos hiperparâmetros: de ~0.379 para ~0.385 em todas as versões. Na fase final os melhores trials voltaram a ficar nos limites (learning_rate ~0.5, max_depth 16–18, subsample/colsample ~0.3); optou-se por não alargar mais.
+- Escolhida a V4 como base da V7 por ser a estratégia mais simples e dar o modelo mais leve.
+
+## V7 (study xgboost_timeseries_f1_v7) - pré-processamento da V4 + pesos por classe
+
+40 trials (#0–#39, 06/12–07/12), melhor: 0.4600 (#30). Fase 2 (#40 em diante) em curso.
+
+- Novo hiperparâmetro class_weight_alpha (0–1): cada amostra de treino recebe o peso (1/freq da classe)^alpha, normalizado para média 1. alpha = 0 é o treino sem pesos (igual à V4); alpha = 1 é o balanceamento completo.
+- Study nova; espaço mais largo do que na fase final comum, porque com pesos o ótimo podia mudar de sítio: learning_rate 0.1–0.5 (log), subsample/colsample 0.3–1, n_estimators 100–1000, smooth 1–1000.
+- Trials fixos #0 e #1: o melhor da V4 (fixo 2 acima) com alpha = 0.5 e alpha = 1. Comparam diretamente com a V4 sem pesos (0.3854), com os mesmos hiperparâmetros e o mesmo pré-processamento.
+
+| Trials | Datas | Espaço | Melhor da fase |
+|---|---|---|---|
+| #0–#4 | 06/12 | max_depth 8–18 | 0.4275 (#3) |
+| #5–#39 | 06/12–07/12 | max_depth 4–18 | 0.4600 (#30) |
+| #40– | 07/12– | learning_rate 0.02–0.5, max_depth 2–18, n_estimators 100–2000, subsample 0.2–1, reg_alpha 0.0001–10, smooth 0.1–1000 | (em curso) |
+
+| Trial | alpha | max_depth | F1 (CV) |
+|---|---|---|---|
+| #0 (fixo) | 0.5 | 16 | 0.3958 |
+| #1 (fixo) | 1.0 | 16 | 0.4030 |
+| #2 | 0.60 | 18 | 0.3733 |
+| #3 | 0.52 | 8 | 0.4275 |
+| #4 | 0.20 | 11 | 0.3955 |
+
+- Com os mesmos hiperparâmetros da V4, os pesos sobem o F1 de 0.3854 para 0.4030 (alpha = 1).
+- O melhor trial (#3) tem max_depth 8, o limite de baixo da altura. Com os pesos a compensar o desbalanceamento, o modelo deixa de precisar das árvores fundas e do learning_rate alto das versões anteriores.
+- #5: max_depth alargado de 8–18 para 4–18 (o limite de 8 tinha sido definido com base nos resultados sem pesos).
+- A partir do #5, cada trial guarda também a precisão, o recall e o F1 de cada classe (média dos folds), consultáveis no optuna-dashboard ou com study.trials_dataframe() (colunas user_attrs_*).
+
+Resultados da fase #5–#39:
+- Com depth mais baixa disponível, o TPE foi para árvores rasas: a partir do #18 quase todos os trials ficaram entre 0.45 e 0.46 (um patamar).
+- Os 10 melhores trials (todos ≥ 0.455) têm: max_depth 4–7 (os dois melhores com 4), learning_rate 0.10–0.14, n_estimators 700–900, subsample 0.31–0.49, colsample_bytree 0.59–0.80, smooth 1.8–22 (os dois melhores com ~4) e class_weight_alpha 0.58–0.71.
+- class_weight_alpha estabilizou a meio do intervalo (~0.65): o melhor não é nem o treino sem pesos nem o balanceamento completo. Com alpha baixo (#9 com 0.14, #19 com 0.24) o recall das classes de atraso cai para ~0.1 e o F1 desce para ~0.39–0.40; com alpha perto de 1 o recall de on_time cai para ~0.7.
+- O padrão inverteu-se em relação à V4 sem pesos (árvores fundas, learning_rate alto, poucas árvores): com pesos o ótimo é árvores rasas, learning_rate baixo e muitas árvores.
+
+| Trial | alpha | max_depth | learning_rate | n_estimators | F1 (CV) | F1 on_time | F1 moderate | F1 severe | Recall severe |
+|---|---|---|---|---|---|---|---|---|---|
+| #30 | 0.68 | 4 | 0.121 | 850 | 0.4600 | 0.849 | 0.273 | 0.259 | 0.274 |
+| #31 | 0.69 | 4 | 0.119 | 750 | 0.4600 | 0.847 | 0.274 | 0.260 | 0.282 |
+| #29 | 0.65 | 5 | 0.101 | 800 | 0.4597 | 0.853 | 0.270 | 0.256 | 0.263 |
+| #36 | 0.71 | 5 | 0.143 | 850 | 0.4590 | 0.842 | 0.280 | 0.255 | 0.281 |
+| #38 | 0.71 | 5 | 0.118 | 850 | 0.4589 | 0.840 | 0.280 | 0.256 | 0.290 |
+
+- O best_params_v7.json ficou com o #30.
+
+Fase 2 (#40 em diante):
+- Os melhores trials estavam no limite de baixo de learning_rate, max_depth e smooth (e perto do de subsample e reg_alpha). Esses limites foram alargados para baixo; n_estimators subiu até 2000 porque com learning_rate mais baixo são precisas mais árvores. Só se alargou (nenhum trial anterior fica fora do espaço).
+- Dois trials fixos, a partir do #31 (empatado com o #30): #40 com metade do learning_rate (0.06) e o dobro das árvores (1500), para testar diretamente se baixar o learning_rate ajuda; #41 com max_depth 3.
+- Ganho esperado pequeno, dado o patamar em 0.45–0.46.
+
+## Resumo
+
+| Versão | Trials | Melhor F1 (CV) | Melhor trial |
+|---|---|---|---|
+| V1 | 51 | 0.3435 | #45 |
+| V2 | 55 | 0.3738 | #51 |
+| V2 early stopping | 20 | 0.3548 | #14 |
+| V4 | 61 | 0.3854 | #52 |
+| V5 | 61 | 0.3858 | #59 |
+| V6 | 60 | 0.3849 | #54 |
+| V7 (fase 2 em curso) | 40 | 0.4600 | #30 |
