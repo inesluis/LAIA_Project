@@ -101,7 +101,7 @@ Conclusões:
 
 ## V7 (study xgboost_timeseries_f1_v7) - pré-processamento da V4 + pesos por classe
 
-40 trials (#0–#39, 06/12–07/12), melhor: 0.4600 (#30). Fase 2 (#40 em diante) em curso.
+50 trials (#0–#49, 06/12–07/12), 49 concluídos. Melhor: 0.4600 (#30). Fine tuning dado por finalizado a 07/12: o #50 ainda estava a correr nessa altura e não conta.
 
 - Novo hiperparâmetro class_weight_alpha (0–1): cada amostra de treino recebe o peso (1/freq da classe)^alpha, normalizado para média 1. alpha = 0 é o treino sem pesos (igual à V4); alpha = 1 é o balanceamento completo.
 - Study nova; espaço mais largo do que na fase final comum, porque com pesos o ótimo podia mudar de sítio: learning_rate 0.1–0.5 (log), subsample/colsample 0.3–1, n_estimators 100–1000, smooth 1–1000.
@@ -111,7 +111,7 @@ Conclusões:
 |---|---|---|---|
 | #0–#4 | 06/12 | max_depth 8–18 | 0.4275 (#3) |
 | #5–#39 | 06/12–07/12 | max_depth 4–18 | 0.4600 (#30) |
-| #40– | 07/12– | learning_rate 0.02–0.5, max_depth 2–18, n_estimators 100–2000, subsample 0.2–1, reg_alpha 0.0001–10, smooth 0.1–1000 | (em curso) |
+| #40–#49 | 07/12 | learning_rate 0.02–0.5, max_depth 2–18, n_estimators 100–2000, subsample 0.2–1, reg_alpha 0.0001–10, smooth 0.1–1000 | 0.4599 (#48) |
 
 | Trial | alpha | max_depth | F1 (CV) |
 |---|---|---|---|
@@ -147,6 +147,31 @@ Fase 2 (#40 em diante):
 - Dois trials fixos, a partir do #31 (empatado com o #30): #40 com metade do learning_rate (0.06) e o dobro das árvores (1500), para testar diretamente se baixar o learning_rate ajuda; #41 com max_depth 3.
 - Ganho esperado pequeno, dado o patamar em 0.45–0.46.
 
+| Trial | alpha | max_depth | learning_rate | n_estimators | smooth | F1 (CV) |
+|---|---|---|---|---|---|---|
+| #40 (fixo) | 0.69 | 4 | 0.060 | 1500 | 4.3 | falhado (execução interrompida) |
+| #41 (fixo) | 0.69 | 3 | 0.119 | 750 | 4.3 | 0.4596 |
+| #42 (repete #0) | 0.5 | 16 | 0.450 | 250 | 210.4 | 0.3954 |
+| #43 (repete #1) | 1.0 | 16 | 0.450 | 250 | 210.4 | 0.4026 |
+| #44 | 0.67 | 2 | 0.067 | 2000 | 0.6 | 0.4580 |
+| #45 | 0.78 | 2 | 0.076 | 1150 | 0.5 | 0.4547 |
+| #46 | 0.80 | 3 | 0.045 | 1150 | 1.2 | 0.4541 |
+| #47 | 0.75 | 3 | 0.216 | 1100 | 0.1 | 0.4577 |
+| #48 | 0.68 | 3 | 0.076 | 1350 | 0.8 | 0.4599 |
+| #49 | 0.67 | 3 | 0.075 | 1350 | 0.7 | 0.4598 |
+
+Resultados da fase 2:
+- Nenhum trial superou o #30. Com árvores ainda mais rasas (max_depth 2–3), learning_rate mais baixo (0.045–0.08) com mais árvores (1150–2000) e smooth abaixo de 1, os resultados ficaram no mesmo patamar (melhor 0.4599, #48).
+- O #40 (learning_rate 0.06) foi interrompido e não voltou a correr, porque o enqueue_trial com skip_if_exists também conta os trials falhados. A pergunta que ele testava fica respondida pelos #44, #48 e #49 (learning_rate 0.067–0.076 com 1350–2000 árvores): baixar o learning_rate não melhora.
+- O #42 e o #43 repetem os trials fixos #0 e #1, porque o reg_lambda do V4_BEST foi alterado de 0.0899 para 0.0898 no script (o skip_if_exists deixou de os reconhecer). Os parâmetros são praticamente iguais e os resultados diferem em 0.0004 (0.3954 vs 0.3958 e 0.4026 vs 0.4030), por não determinismo do treino em GPU.
+- Isso dá uma medida do ruído da avaliação: ~0.0004. Os melhores trials (#30, #31, #48, #49, #29, #41: 0.4596–0.4600) estão todos dentro desse ruído, ou seja, empatados. A escolha do #30 é equivalente a qualquer um deles.
+- class_weight_alpha voltou a ficar em 0.57–0.80, confirmando o valor ~0.65–0.7 da fase anterior.
+
+Conclusão da V7:
+- Os pesos por classe foram o maior ganho de todo o fine tuning: de 0.3854 (V4) para 0.4600 em CV, quase +0.08.
+- O espaço de procura está esgotado: os melhores trials já não estão nos limites, e alargar mais deu resultados iguais. O best_params_v7.json fica com o #30 (max_depth 4, learning_rate 0.121, n_estimators 850, class_weight_alpha 0.68).
+- O recall da classe severe_delay continua baixo (~0.27). Melhorá-lo deverá passar por ajustar os limiares de decisão por classe sobre as probabilidades, e não por mais hiperparâmetros.
+
 ## Resumo
 
 | Versão | Trials | Melhor F1 (CV) | Melhor trial |
@@ -157,4 +182,4 @@ Fase 2 (#40 em diante):
 | V4 | 61 | 0.3854 | #52 |
 | V5 | 61 | 0.3858 | #59 |
 | V6 | 60 | 0.3849 | #54 |
-| V7 (fase 2 em curso) | 40 | 0.4600 | #30 |
+| V7 | 50 | 0.4600 | #30 |

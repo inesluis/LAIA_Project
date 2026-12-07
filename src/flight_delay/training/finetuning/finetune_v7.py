@@ -65,7 +65,7 @@ STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"
 STUDY_NAME = f"xgboost_timeseries_f1_{VERSION}"
 
 N_SPLITS = 4
-N_TRIALS = int(os.environ.get("N_TRIALS", 15))
+N_TRIALS = int(os.environ.get("N_TRIALS", 10))
 # GPU por omissão para acelerar a pesquisa; os parâmetros encontrados servem igualmente para o
 # treino final em CPU (train_v7.py). Usar XGB_DEVICE=cpu numa máquina sem GPU.
 DEVICE = os.environ.get("XGB_DEVICE", "cuda")
@@ -74,7 +74,7 @@ DEVICE = os.environ.get("XGB_DEVICE", "cuda")
 # (alpha=0.5) e totalmente balanceados (alpha=1). Comparam diretamente com a v4 (alpha=0) com
 # os mesmos hiperparâmetros e o mesmo pré-processamento, e dão ao TPE pontos de partida conhecidos.
 V4_BEST = {"n_estimators": 250, "max_depth": 16, "learning_rate": 0.45, "subsample": 0.33,
-           "colsample_bytree": 0.35, "reg_alpha": 0.0728, "reg_lambda": 0.0899, "smooth": 210.39}
+           "colsample_bytree": 0.35, "reg_alpha": 0.0728, "reg_lambda": 0.0898, "smooth": 210.39}
 INITIAL_TRIALS = [
     {**V4_BEST, "class_weight_alpha": 0.5},
     {**V4_BEST, "class_weight_alpha": 1.0},
