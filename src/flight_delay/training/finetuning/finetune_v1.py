@@ -12,7 +12,7 @@ from flight_delay.training.preprocessing.preprocessing_v1 import load_dataset, c
 # ==============================================================================
 # 1. CARREGAMENTO E PREPARAÇÃO DOS DADOS
 # ==============================================================================
-csv_path = Path(__file__).resolve().parents[3] / "data" / "dataset_completo_limpo.v3.csv" 
+csv_path = Path(__file__).resolve().parents[4] / "data" / "dataset_completo_limpo.v3.csv" 
 
 df = clean_flight_data(load_dataset(csv_path))
 

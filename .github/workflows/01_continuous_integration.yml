@@ -19,14 +19,7 @@ on:
     branches: [dev, main]
   push:
     branches: [dev, main]
-  workflow_dispatch:
-    inputs:
-      candidate:
-        description: "Promover este URI numérico (vazio executa o CI habitual)"
-        type: string
-      reference:
-        description: "URI numérico em produção, ou baseline para a primeira instalação"
-        type: string
+  workflow_dispatch: # botão "Run workflow" no separador Actions
 
 # Por defeito, o workflow só pode ler o repositório.
 permissions:
@@ -43,7 +36,6 @@ env:
 
 jobs:
   test:
-    if: github.event_name != 'workflow_dispatch' || inputs.candidate == ''
     name: Lint e testes
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -107,7 +99,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # O mesmo teste é feito depois no deploy das VMs (02_continuous_deployment.yml).
+      # O mesmo teste é feito depois no deploy (02_continuous_deployment.yml).
       # Se mudar aqui, mudar também lá.
       - name: Smoke test do container
         run: |
@@ -161,7 +153,7 @@ jobs:
           docker push "$IMAGE:${{ github.sha }}"
           echo "Imagem enviada: $IMAGE:${{ github.sha }}" >> "$GITHUB_STEP_SUMMARY"
 
-  # ── CD: deploy em staging (VM3) ou produção (VM2) (só em push para dev/main, depois do build) ──
+  # ── CD: deploy na VM3 ou na VM2 (só em push para dev/main, depois do build) ──
   # main -> production · dev -> staging. Os passos estão no 02_continuous_deployment.yml.
   deploy:
     name: Deploy
@@ -173,15 +165,3 @@ jobs:
     uses: ./.github/workflows/02_continuous_deployment.yml
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
-
-
-  promote:
-    name: Promoção de modelos
-    if: github.event_name == 'workflow_dispatch' && inputs.candidate != '' && (github.ref_name == 'dev' || github.ref_name == 'main')
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/03_model_promotion.yml
-    with:
-      candidate: ${{ inputs.candidate }}
-      reference: ${{ inputs.reference }}

@@ -1,0 +1,7 @@
+# APIs vigiadas a partir da VM1. Produção na VM2 e staging na VM3.
+- targets: ["10.17.0.196:8080"]
+  labels:
+    env: production
+- targets: ["10.6.0.65:8001"]
+  labels:
+    env: staging

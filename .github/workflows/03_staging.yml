@@ -1,0 +1,16 @@
+# Permite avaliar treinos novos sem fazer outro push. Usa a imagem já publicada pelo CI.
+name: Atualizar modelo de staging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/02_continuous_deployment.yml
+    with:
+      environment: staging

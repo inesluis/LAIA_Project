@@ -1,0 +1,4 @@
+# Para experimentar no PC: a API do docker-compose.api.yml, na porta 8000.
+- targets: ["host.docker.internal:8000"]
+  labels:
+    env: local

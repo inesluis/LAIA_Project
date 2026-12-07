@@ -1,0 +1,10 @@
+{
+  "n_estimators": 250,
+  "max_depth": 16,
+  "learning_rate": 0.45,
+  "subsample": 0.33,
+  "colsample_bytree": 0.35,
+  "reg_alpha": 0.0728,
+  "reg_lambda": 0.0899,
+  "smooth": 210.39
+}

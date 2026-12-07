@@ -147,7 +147,7 @@ def setup_mlflow() -> None:
 
 def load_params() -> dict:
     # Relativo ao script, e não à pasta de onde o script é corrido
-    with open(BASE_DIR / best_params_file, "r") as f:
+    with open(BASE_DIR / "best_params" / best_params_file, "r") as f:
         return json.load(f)
 
 
@@ -244,8 +244,6 @@ def train(df, best_params: dict, dataset_name: str):
             # logging
             mlflow.log_param("model_type", "XGBClassifier")
             mlflow.log_param("dataset_version", dataset_name)
-            if os.environ.get("GITHUB_SHA"):
-                mlflow.set_tag("mlflow.source.git.commit", os.environ["GITHUB_SHA"])
             mlflow.log_param("train_version", TRAIN_VERSION)
             mlflow.log_param("preprocessing_version", PREPROCESSING_VERSION)
             mlflow.log_param("best_params_file", best_params_file)
@@ -280,17 +278,14 @@ def train(df, best_params: dict, dataset_name: str):
             sample = X_train.sample(100, random_state=42)
             signature = infer_signature(sample, pipeline.predict(sample))
 
-            model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.log_model(
                 sk_model=pipeline,
                 name="pipeline",
+                registered_model_name="xgboost_v2",
                 signature=signature,
                 input_example=X_train.head(3),
             )
 
-            version = mlflow.register_model(model_info.model_uri, "flight-delay")
-            registered_uri = f"models:/{version.name}/{version.version}"
-            mlflow.set_tag("registered_model_uri", registered_uri)
-            print(f"Modelo registado: {registered_uri}")
             print(f"Accuracy: {accuracy:.4f}")
             print(f"F1 Macro: {f1:.4f}")
 

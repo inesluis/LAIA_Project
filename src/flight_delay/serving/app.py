@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from . import metrics
 from .config import MODEL_URI
-from .prediction import InvalidPredictions, predict_labels
+from .features import build_features
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
 from .storage import save_labels, save_predictions
@@ -16,6 +16,10 @@ from .storage import save_labels, save_predictions
 # logger do uvicorn: as mensagens aparecem no "docker logs"
 logger = logging.getLogger("uvicorn.error")
 
+VALID_LABELS = {"on_time", "moderate_delay", "severe_delay"}
+# Target do treino: 0/1/2 -> rótulos pedidos pelos docentes. Texto passa tal e qual.
+# shortcut: só inteiros ("0"), não floats ("0.0"); alargar se o modelo devolver floats.
+NUMERIC_TO_LABEL = {"0": "on_time", "1": "moderate_delay", "2": "severe_delay"}
 state = {}
 
 @asynccontextmanager
@@ -63,13 +67,15 @@ def classify(req: ClassifyRequest):
     df = pd.DataFrame([r.model_dump() for r in req.instances])
 
     try:
-        preds = predict_labels(state["model"], df)
-    except InvalidPredictions as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        preds = [str(p) for p in state["model"].predict(build_features(df))]
+        preds = [NUMERIC_TO_LABEL.get(p, p) for p in preds]
     except Exception:
         # nunca expor o traceback ao cliente, mas registá-lo no "docker logs".
         logger.exception("erro na inferência request_id=%s", req.request_id)
         raise HTTPException(status_code=500, detail="Erro interno na inferência.")
+
+    if len(preds) != len(req.instances) or not set(preds) <= VALID_LABELS:
+        raise HTTPException(status_code=500, detail="Saída do modelo inválida.")
 
     save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
     metrics.count_classes(metrics.PREDICTIONS, req.mode, preds)

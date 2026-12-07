@@ -1,7 +1,13 @@
 Criação docs: 17/11
-Ultima atualização: 17/11
+Ultima atualização: 01/12
 
 ## V1
+
+O ficheiro preprocessing_vN.py (src/flight_delay/training/preprocessing/) concentra toda a preparação dos dados do projeto: transforma o dataset em bruto do BTS (um voo por linha) na tabela de features que o modelo recebe. É usado em dois momentos:
+- no treino (train_vN.py e finetuning/finetune_vN.py), onde também cria a variável alvo TARGET: 0 = atraso à chegada < 15 min, 1 = entre 15 e 59 min, 2 = 60 min ou mais;
+- no serving, onde é chamado com treino=False e por isso não cria o TARGET (nos dados novos o atraso ainda não é conhecido).
+Tem duas partes: o prepare_data (limpeza, tipos e criação de features, em pandas) e o build_preprocessor (ColumnTransformer do scikit-learn, que fica guardado dentro do pipeline do modelo no MLflow).
+Cada versão nova do ficheiro corresponde a uma experiência. A versão é lida do nome do ficheiro e registada no MLflow (preprocessing_version), por isso as alterações de cada versão estão descritas abaixo.
 
 NUMERIC_FEATURES: List[str] = [ 'QUARTER', 'MONTH', 'DAYOFMONTH', 'DAYOFWEEK', 'CRSELAPSEDTIME', 'DISTANCE', 'DISTANCEGROUP', 'CRSDEPHOUR', 'CRSDEPMINUTE', 'CRSARRHOUR', 'CRSARRMINUTE', 'MILESPERMINUTE' ]
 CATEGORICAL_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'REPORTING_AIRLINE', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID', 'ORIGINSTATEFIPS', 'DESTSTATEFIPS' ]
@@ -10,13 +16,86 @@ CATEGORICAL_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'REPORTI
 - Temos uma função inicial para carregar o dataset que está pronto para carregar tanto em formato .csv como .parquet
 - Temos uma função para passar o nome das colunas para tudo em MAIUSCULAS (devido ao facto de em diferentes descarregamentos do datset o nome da colunas vir em formatos diferentes(Nome vs NOME) e assim uniformiza-se até para quando recebermos dados novos)
 - Temos uma função de limpeza do dataset onde se eliminam amostras onde o tempo previsto de voo seja negativo, onde eliminamos os voos cancelados ou desviados e eliminamos as colunas CANCELLED e DIVERTED.
-- Temos uma função de transformação do tipo das colunas. DISTANCE e CRSELAPSEDTIME são transformadas para inteiros. REPORTING_AIRLINE, ORIGINAIRPORTID, ORIGINCITYMARKETID, ORIGINSTATEFIPS, DESTAIRPORTID, DESTCITYMARKETID, DESTSTATEFIPS foram transformadas em tipo category de forma a poupar espaço e serem consideradas como colunas categóricos para modelos como o usado, xgboost.
+- Temos uma função de transformação do tipo das colunas. DISTANCE e CRSELAPSEDTIME são transformadas para inteiros. REPORTING_AIRLINE, ORIGINAIRPORTID, ORIGINCITYMARKETID, ORIGINSTATEFIPS, DESTAIRPORTID, DESTCITYMARKETID, DESTSTATEFIPS foram transformadas em tipo category de forma a poupar espaço (cada valor diferente é guardado uma só vez e cada linha guarda só um código inteiro). Nota: o modelo não recebe estas colunas como categóricas; é o OrdinalEncoder do build_preprocessor que as converte em números antes do XGBoost.
 - Temos uma coluna de criação de novas colunas. Primeiramente transformamos as horas (hhmm) de precisão de saída e chegada para colunas individuais das horas (hh) e dos minutos (mm). Adicionalmente fizemos o cálculo de miles per minute previsto para cada voo.
 - Temos uma função prepare_data onde aplicamos todas as funções anteriores. A função add_target apenas é chamado quando a variavel de entrada Treino é True.
-- Por fim, temos a função build_processor que constroi o ColumnTransformer. Às colunas numéricas, definidas no inicio, aplica o StandartScaler. Já às colunas categóricas aplica um OrdinalEncoder que dá valor de -1 a valores nunca antes vistos depois do treino.
+- Por fim, temos a função build_preprocessor que constroi o ColumnTransformer. Às colunas numéricas, definidas no inicio, aplica o StandardScaler. Já às colunas categóricas aplica um OrdinalEncoder que dá valor de -1 a valores nunca antes vistos depois do treino.
 
 ## V2
 
 NUMERIC_FEATURES: List[str] = [ 'QUARTER', 'MONTH', 'DAYOFMONTH', 'DAYOFWEEK', 'CRSELAPSEDTIME', 'DISTANCE', 'DISTANCEGROUP', 'CRSDEPHOUR', 'CRSDEPMINUTE', 'CRSARRHOUR', 'CRSARRMINUTE', 'MILESPERMINUTE', 'ORIG_SEVERE_LAST5', 'ORIG_SEVERE_LAST10', 'ORIG_SEVERE_LAST20', 'ORIG_SEVERE_LAST50', 'ORIG_MEANDELAY_LAST5', 'ORIG_MEANDELAY_LAST10', 'ORIG_MEANDELAY_LAST20', 'ORIG_MEANDELAY_LAST50', 'ORIG_MEANDELAY_DIFF5_10', 'ORIG_MEANDELAY_DIFF5_20', 'ORIG_MEANDELAY_DIFF5_50', 'AIRLINE_SEVERE_LAST5', 'AIRLINE_SEVERE_LAST10', 'AIRLINE_SEVERE_LAST20', 'AIRLINE_SEVERE_LAST50', 'AIRLINE_MEANDELAY_LAST5', 'AIRLINE_MEANDELAY_LAST10', 'AIRLINE_MEANDELAY_LAST20', 'AIRLINE_MEANDELAY_LAST50', 'AIRLINE_MEANDELAY_DIFF5_10', 'AIRLINE_MEANDELAY_DIFF5_20', 'AIRLINE_MEANDELAY_DIFF5_50', 'ROUTE_SEVERE_LAST5', 'ROUTE_SEVERE_LAST10', 'ROUTE_SEVERE_LAST20', 'ROUTE_MEANDELAY_LAST5', 'ROUTE_MEANDELAY_LAST10', 'ROUTE_MEANDELAY_LAST20', 'ROUTE_MEANDELAY_DIFF5_10', 'ROUTE_MEANDELAY_DIFF5_20', 'DEPHOUR_MEANDELAY_ALL', 'ORIG_PCT_DELAYED_TODAY', 'ORIG_PCT_DELAYED_YESTERDAY' ]
 CATEGORICAL_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'REPORTING_AIRLINE', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID', 'ORIGINSTATEFIPS', 'DESTSTATEFIPS' ]
 CYCLIC_FEATURES (não usadas na V2, para testar na experiência 2.1): List[str] = [ 'MONTH_SIN', 'MONTH_COS', 'DAYOFWEEK_SIN', 'DAYOFWEEK_COS', 'CRSDEPTIME_SIN', 'CRSDEPTIME_COS' ]
+
+Alterações face à V1:
+- Objetivo: dar ao modelo informação sobre o estado recente da rede, isto é, os atrasos que já estão a acontecer antes do voo partir.
+- Features de histórico (HISTORY_GROUPS), calculadas para três grupos: aeroporto de origem (ORIG), companhia (AIRLINE) e rota origem-destino (ROUTE). Para cada grupo e janela w (5, 10, 20 e 50 voos; na rota 5, 10 e 20):
+    - <GRUPO>_SEVERE_LASTw: nº de atrasos severos (TARGET = 2) nos últimos w voos do grupo;
+    - <GRUPO>_MEANDELAY_LASTw: atraso médio (ARRDELAY) nos últimos w voos do grupo;
+    - <GRUPO>_MEANDELAY_DIFF5_w: diferença entre o atraso médio dos últimos 5 voos e o dos últimos w, que indica se os atrasos estão a piorar ou a melhorar.
+- Features de contexto (CONTEXT_FEATURES):
+    - DEPHOUR_MEANDELAY_ALL: atraso médio de todos os voos com a mesma hora de partida prevista, desde o início dos dados;
+    - ORIG_PCT_DELAYED_TODAY / ORIG_PCT_DELAYED_YESTERDAY: % de voos atrasados (TARGET >= 1) que partiram do mesmo aeroporto no próprio dia / no dia anterior.
+- Regra para não haver fuga de informação: só contam voos que JÁ ATERRARAM antes da partida prevista do voo a prever, ou seja, informação que existiria no momento da previsão. Para comparar horas entre aeroportos, a partida prevista é convertida para UTC com o fuso do aeroporto de origem (biblioteca airportsdata, trata as mudanças de hora) e a chegada real é calculada como partida prevista + CRSELAPSEDTIME + ARRDELAY.
+- Os voos passam a ser ordenados cronologicamente (data + CRSDEPTIME) antes do cálculo do histórico.
+- O ARRDELAY já não é apagado no add_target: é mantido até ao cálculo do histórico e removido logo a seguir, no data_engineering.
+- Limpeza: removem-se também os voos sem ARRDELAY (ficariam com TARGET = 2 por omissão) e os voos em que a chegada real seria anterior à partida prevista (erro nos dados). Remove-se a coluna ARRTIME, porque a hora real de chegada só se sabe depois do voo e seria fuga do target.
+- No serving (sem ARRDELAY nem TARGET) as colunas de histórico são criadas a NaN.
+- Memória: as features novas são criadas em float32 e, no build_preprocessor, as numéricas são convertidas para float32 antes do StandardScaler (FunctionTransformer com pd.DataFrame.astype), o que reduz a memória para metade sem mudar os resultados do XGBoost.
+- As features cíclicas (CYCLIC_FEATURES) já são calculadas nesta versão, mas não entram no modelo. Ficaram para testar na V3 (experiência 2.1).
+
+
+## V3
+
+Alterações face à V2:
+- Única diferença: as features cíclicas (CYCLIC_FEATURES) passam a entrar no modelo (NUMERIC_FEATURES = NUMERIC_FEATURES + HISTORY_FEATURES + CYCLIC_FEATURES).
+- O mês, o dia da semana e a hora de partida prevista são representados por seno e cosseno, para que o modelo veja dezembro perto de janeiro, domingo perto de segunda e 23h perto de 0h.
+- Não houve fine tuning próprio: o train_v3 usou os parâmetros do finetune_v2 (best_params_v2.json). O F1-score melhorou na casa das milésimas.
+
+CYCLIC_FEATURES: List[str] = [ 'MONTH_SIN', 'MONTH_COS', 'DAYOFWEEK_SIN', 'DAYOFWEEK_COS', 'CRSDEPTIME_SIN', 'CRSDEPTIME_COS' ]
+
+
+## V4
+
+Alterações face à V3:
+- As features numéricas são as mesmas. Muda só a codificação das colunas categóricas: o OrdinalEncoder é substituído por um TargetEncoder em todas.
+- O TargetEncoder substitui cada categoria pela proporção de cada classe do TARGET nos voos dessa categoria. Como o problema tem 3 classes, cada coluna categórica dá origem a 3 colunas (P(classe 0), P(classe 1), P(classe 2) dada a categoria): as 7 categóricas passam a 21 colunas.
+- Categorias com poucos voos são puxadas para a média global (parâmetro smooth), para não confiar em médias calculadas com poucos dados. Categorias nunca vistas no treino recebem a média global.
+- Para evitar fuga do target, no treino cada voo é codificado com médias calculadas noutros voos (cross-fitting com 5 folds estratificados). Por isso o build_preprocessor tem de receber o y no fit.
+- Motivação: no OrdinalEncoder a ordem dos números é arbitrária e a árvore precisa de vários splits para juntar categorias parecidas; com o TargetEncoder cada categoria já vem como um número que mede o risco de atraso.
+- Código: duas listas novas definem como cada categórica é codificada, ORDINAL_FEATURES (vazia nesta versão) e TARGET_ENCODED_FEATURES (todas). O build_preprocessor passa a receber ordinal_cols, target_cols e smooth.
+- O smooth é otimizado no finetune_v4 juntamente com os hiperparâmetros do XGBoost.
+
+ORDINAL_FEATURES: List[str] = [ ]
+TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'REPORTING_AIRLINE', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID', 'ORIGINSTATEFIPS', 'DESTSTATEFIPS' ]
+
+
+## V5
+
+Alterações face à V4:
+- Única diferença: codificação mista. OrdinalEncoder nas colunas com poucas categorias e TargetEncoder nas colunas com muitas.
+- Critério: análise das cardinalidades no período de desenvolvimento (2022 + 1.º semestre de 2023). Companhia (17 categorias) e estados (53) têm poucas categorias, todas com dezenas de milhares de voos. Aeroportos (~370) e city markets (~350) têm muitas categorias e é aí que se espera que o TargetEncoder ajude mais.
+- Comparar a V5 com a V4 mostra se vale a pena manter o OrdinalEncoder nas colunas com poucas categorias.
+
+ORDINAL_FEATURES: List[str] = [ 'REPORTING_AIRLINE', 'ORIGINSTATEFIPS', 'DESTSTATEFIPS' ]
+TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID' ]
+
+
+## V6
+
+Alterações face à V5:
+- Partindo da V5, adicionam-se 7 interações (combinações de duas colunas), codificadas com TargetEncoder. O efeito de cada combinação não é a soma dos efeitos individuais: por exemplo, uma companhia pode atrasar muito num aeroporto e pouco noutro.
+- Na análise de cardinalidades, a taxa de atraso varia cerca de 1,6 vezes mais entre rotas (ou entre combinações companhia x aeroporto) do que entre aeroportos.
+- Interações:
+    - ROUTE: aeroporto de origem x aeroporto de destino (rota);
+    - AIRLINE_ORIG: companhia x aeroporto de origem;
+    - AIRLINE_DEST: companhia x aeroporto de destino;
+    - AIRLINE_DEPHOUR: companhia x hora de partida prevista;
+    - ORIG_MONTH: aeroporto de origem x mês (sazonalidade, ex.: neve ou verão);
+    - ORIG_DEPHOUR: aeroporto de origem x hora de partida prevista (congestionamento);
+    - DEST_ARRHOUR: aeroporto de destino x hora de chegada prevista (congestionamento).
+- São criadas no data_engineering (função add_interaction_features), no fim, porque precisam das horas já calculadas. Cada interação é uma chave numérica (código da coluna A x 100 000 + código da coluna B) que é igual no treino e no serving. Os códigos de companhia (texto) passam a número pelos bytes do texto. As colunas são guardadas como category para gastar menos memória.
+- As 7 interações acrescentam 21 colunas ao modelo (3 por interação).
+
+INTERACTION_FEATURES: List[str] = [ 'ROUTE', 'AIRLINE_ORIG', 'AIRLINE_DEST', 'AIRLINE_DEPHOUR', 'ORIG_MONTH', 'ORIG_DEPHOUR', 'DEST_ARRHOUR' ]
+TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID' ] + INTERACTION_FEATURES
