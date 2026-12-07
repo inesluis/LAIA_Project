@@ -1,10 +1,11 @@
 name: flight-delay
 
-# Treino de qualquer versão com a mesma imagem (a versão é o script passado ao "run"):
+# Treino de qualquer versão com a mesma imagem (a versão é o argumento do "run"):
 #   docker compose -f docker/docker-compose.train.yaml build              (só quando o código/dependências mudam)
-#   docker compose -f docker/docker-compose.train.yaml run --rm train     (train_v6.py, por omissão)
-#   docker compose -f docker/docker-compose.train.yaml run --rm train train_v4.py
-#   docker compose -f docker/docker-compose.train.yaml run --rm -e DATA_PATH=/app/data/dataset_completo.v1.parquet train train_v1.py
+#   docker compose -f docker/docker-compose.train.yaml run --rm train     (v7, por omissão)
+#   docker compose -f docker/docker-compose.train.yaml run --rm train v4
+# O train.py escolhe o dataset pela versão (v1 -> .v1, restantes -> .v2). Para forçar outro:
+#   docker compose -f docker/docker-compose.train.yaml run --rm -e DATA_PATH=/app/data/<ficheiro>.parquet train v4
 
 services:
   train:
@@ -12,12 +13,10 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.train
     image: flight-delay-training:latest
-    command: ["train_v6.py"]   # versão por omissão; muda no "run" sem editar este ficheiro
+    command: ["v7"]   # versão por omissão; muda no "run" sem editar este ficheiro
     env_file: ../.env
-    environment:
-      DATA_PATH: /app/data/dataset_completo.v2.parquet   # train_v2 em diante; o v1 usa o .v1
     volumes:
-      # Pasta data/ inteira, só de leitura: cada versão escolhe o seu dataset pelo DATA_PATH
+      # Pasta data/ inteira, só de leitura: cada versão usa o seu dataset
       - type: bind
         source: ../data
         target: /app/data
