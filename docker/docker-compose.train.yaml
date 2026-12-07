@@ -1,13 +1,28 @@
+name: flight-delay
+
+# Treino de qualquer versão com a mesma imagem (a versão é o argumento do "run"):
+#   docker compose -f docker/docker-compose.train.yaml build              (só quando o código/dependências mudam)
+#   docker compose -f docker/docker-compose.train.yaml run --rm train     (v7, por omissão)
+#   docker compose -f docker/docker-compose.train.yaml run --rm train v4
+# O train.py escolhe o dataset pela versão (v1 -> .v1, restantes -> .v2). Para forçar outro:
+#   docker compose -f docker/docker-compose.train.yaml run --rm -e DATA_PATH=/app/data/<ficheiro>.parquet train v4
 
 services:
   train:
-    container_name: train_container_v1
     build:
       context: ..
       dockerfile: docker/Dockerfile.train
-    volumes:
-      - type: bind
-        source: ../data/dataset_completo.v1.parquet
-        target: /app/data/dataset_completo.v1.parquet
-        read_only: true
+    image: flight-delay-training:latest
+    command: ["v7"]   # versão por omissão; muda no "run" sem editar este ficheiro
     env_file: ../.env
+    volumes:
+      # Pasta data/ inteira, só de leitura: cada versão usa o seu dataset
+      - type: bind
+        source: ../data
+        target: /app/data
+        read_only: true
+      # best_params lidos do disco: após um novo finetune não é preciso reconstruir a imagem
+      - type: bind
+        source: ../src/flight_delay/training/best_params
+        target: /app/src/flight_delay/training/best_params
+        read_only: true
