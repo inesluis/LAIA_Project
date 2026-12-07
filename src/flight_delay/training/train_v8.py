@@ -68,8 +68,9 @@ TRAIN_VERSION = version_from_filename(__file__)
 PREPROCESSING_VERSION = version_from_filename(inspect.getfile(build_preprocessor))
 
 # Definir o nome do ficheiro de best_params
-# v8 = mesmo modelo que a v7 (só muda onde se calculam as features por linha), por isso usa
-# os mesmos parâmetros. As métricas têm de dar iguais às da v7: é a verificação da mudança.
+# v8 = mesmo modelo que a v7 (muda onde se calculam as features por linha e a precisão das
+# somas do histórico), por isso usa os mesmos parâmetros. As métricas devem ficar muito
+# próximas das da v7 (não exatamente iguais, por causa da correção para float64).
 best_params_file = "best_params_v7.json"
 
 # ---------------------------------------------------------------------

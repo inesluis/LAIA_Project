@@ -274,7 +274,10 @@ def _rolling_landed(
 
     result: dict[str, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
     for name, vals in values.items():
-        cum = np.concatenate([[0.0], np.cumsum(vals[landed][order])])
+        # v8: acumulação em float64. Em float32 (v2-v7) a soma acumulada dos atrasos de milhões
+        # de voos perde precisão (erro de ~1 min, até ~5 min, nas médias das janelas de 5 voos).
+        # Os valores continuam float32; só este array temporário passa a float64 (~+55 MB no pico).
+        cum = np.concatenate([[0.0], np.cumsum(vals[landed][order], dtype='float64')])
         result[name] = {}
         for w in windows:
             lo = group_start if w is None else np.maximum(n_landed - w, group_start)

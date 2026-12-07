@@ -1,8 +1,8 @@
 # Serviço de inferência: classificação da severidade de atrasos de voos
 
 # RASCUNHO: versão com features de histórico. Usa funções que ainda não existem
-# (compute_history, history_queries, load_history, save_history, count_missing_history)
-# e só corre depois de serem criadas.
+# (compute_history, history_queries, count_missing_history) e só corre depois de serem
+# criadas. load_history já existe no storage.py.
 
 import logging
 import time
@@ -20,7 +20,7 @@ from .config import MODEL_URI
 from .features_alterado import build_features, to_model_types
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
-from .storage import load_history, save_history, save_labels, save_predictions
+from .storage import load_history, save_labels, save_predictions
 
 # logger do uvicorn: as mensagens aparecem no "docker logs"
 logger = logging.getLogger("uvicorn.error")
@@ -79,7 +79,9 @@ def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
     # - devolve o mesmo índice do df: nenhum voo é apagado nem reordenado.
     queries = history_queries(df)  # chaves de grupo + partida prevista em UTC
     try:
-        landed = load_history(mode, before=queries["SCHED_DEP_UTC"].max(), days=HISTORY_DAYS)
+        # desde HISTORY_DAYS antes do voo mais antigo do pedido (datas dos voos, não o relógio)
+        since = (pd.to_datetime(df["FL_DATE"]).min() - pd.Timedelta(days=HISTORY_DAYS)).date()
+        landed = load_history(mode, since)
     except Exception:
         # A BD falhar não pode impedir a previsão: segue com o histórico vazio
         # (features a NaN, que o XGBoost trata como valor em falta).
@@ -129,10 +131,8 @@ def classify(req: ClassifyRequest):
 def labels(req: LabelsRequest):
     # Guardar (por request_id, separando sandbox de live) é preciso para a monitorização.
     logger.info("labels request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.labels))
+    # Grava o rótulo em labels e o resultado em outcomes. A partir daqui o voo conta para o
+    # histórico dos pedidos seguintes (load_history junta flights + outcomes + labels).
     save_labels(req.request_id, req.mode, req.labels, req.outcomes)
-    # Junta cada resultado ao voo guardado em predictions e acrescenta-o ao histórico
-    # (chegada real em UTC, ARR_DELAY, TARGET). Só entram voos com ARR_DELAY, com as
-    # mesmas regras do clean_flight_data do treino. A partir daqui contam para os pedidos seguintes.
-    save_history(req.request_id, req.mode, req.outcomes)
     metrics.count_classes(metrics.LABELS, req.mode, req.labels)
     return {"status": "received"}
