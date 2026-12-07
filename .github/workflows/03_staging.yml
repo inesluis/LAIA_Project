@@ -1,7 +1,8 @@
-# Permite avaliar treinos novos sem fazer outro push. Usa a imagem já publicada pelo CI.
 name: Atualizar modelo de staging
 
 on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -10,7 +11,8 @@ permissions:
 
 jobs:
   staging:
-    if: github.ref == 'refs/heads/dev'
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/02_continuous_deployment.yml
     with:
       environment: staging
+      refresh_only: true

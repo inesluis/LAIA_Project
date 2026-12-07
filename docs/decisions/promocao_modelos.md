@@ -1,20 +1,20 @@
-# Versionamento no MLflow e staging na VM3
+# Staging automático de V1 a V7 e produção manual
 
-**Guia da equipa · LAIA Project · Base de revisão `dev` em `1dd0213b`**
+**Guia da equipa · LAIA Project**
 
-O treino regista uma versão. O deploy de staging escolhe a melhor versão elegível, testa a API e atualiza o alias `staging`. A equipa decide separadamente que versão pode ir para produção. O código está preparado para a mudança de VM. A instalação e os acessos entre máquinas ainda precisam de confirmação.
+Um treino local regista o modelo e as métricas na VM1. O GitHub Actions consulta periodicamente o MLflow e compara as sete variantes. Se houver melhoria e a API aceitar o modelo, a VM3 passa a servi-lo. A produção na VM2 continua dependente da decisão da equipa.
 
-## 1. O que cada pessoa tem de saber
+## 1. O que muda para cada colega
 
-| Responsável | O que muda | O que precisa de confirmar |
-|---|---|---|
-| Treino | Mantêm-se os sete scripts e os modelos já registados. O deploy passa a consultar os resultados das runs. | Preservar nomes das métricas e parâmetros. Confirmar que as versões comparadas foram avaliadas nos mesmos voos. |
-| Serving / API | A API recebe um URI numérico em staging. Os endpoints e a preparação de atributos mantêm-se. | Confirmar o esquema de entrada e as dependências do modelo escolhido. Manter a métrica `model_info`. |
-| CI/CD | O deploy de staging passa da VM2 para a VM3. Há um botão para repetir a seleção depois de um treino local. | Configurar o ambiente GitHub `staging`, verificar o runner e confirmar que a imagem do commit existe no GHCR. |
-| Monitorização | O Prometheus na VM1 passa a consultar a VM3 para staging. | Aplicar os alvos quando a alteração chegar a `main` e verificar os dois serviços antes de desligar o staging antigo. |
-| Responsável pela produção | A promoção do modelo é manual. O deploy de código em `main` continua automático. | Aprovar uma versão, registar o URI anterior, atualizar o alias `champion` e configurar a versão aprovada na VM2 através do ambiente GitHub. |
+| Área | Impacto |
+|---|---|
+| Treino | Manter os sete scripts, os nomes do registo e os resultados já gravados. Não são necessários tokens GitHub nos computadores que treinam. |
+| Serving | A imagem da API testa cada candidata num contentor temporário. Se faltar uma coluna, o seletor tenta outra candidata. Os ficheiros da API e os endpoints mantêm-se. |
+| CI/CD | O 01 continua a publicar o código depois dos testes. O 02 faz o deploy. O 03 passa a chamar o 02 automaticamente e só substitui o modelo se houver melhoria compatível. |
+| Monitorização | A VM1 deve alcançar a VM3 na porta 8001. O workflow 04 instala a configuração de monitorização em `main`. |
+| Produção | A aprovação, o alias `champion` e a escolha do URI de produção continuam a cargo da equipa. |
 
-## 2. Como os componentes se ligam
+## 2. Onde corre cada componente
 
 | Máquina | Label atual do runner | Serviços e endereço |
 |---|---|---|
@@ -24,43 +24,61 @@ O treino regista uma versão. O deploy de staging escolhe a melhor versão eleg�
 
 A label `monitoring` é o nome histórico do runner da VM3. O Prometheus e o Grafana correm na VM1. Os treinos podem continuar a correr nos computadores da equipa, desde que consigam registar as runs no MLflow da VM1.
 
-1. O treino envia os parâmetros, métricas e modelo para o MLflow. O registo atribui um número à nova versão dentro do respetivo nome.
-2. Após um push para `dev`, o workflow 01 testa o código, constrói a imagem da API, testa-a com o modelo de demonstração e publica-a no GitHub Container Registry (GHCR). Chama depois o workflow 02 para staging.
-3. O runner da VM3 descarrega a imagem. A partir dessa imagem, o comando `python -m flight_delay.staging select` consulta o MLflow, escolhe uma versão e devolve um URI numérico. Esta operação não altera aliases.
-4. Com a imagem e o URI anteriores já registados, o workflow arranca a API com o URI escolhido. A API carrega o modelo no arranque. O workflow verifica `/health`, faz duas previsões em `/classify` e confere em `/metrics` o URI que a API reporta.
-5. Só depois dos testes, o comando `python -m flight_delay.staging confirm` atribui o alias `staging` à versão testada. O Prometheus recolhe métricas das duas APIs. O Grafana permite acompanhar os dois ambientes.
+### Quando acontece a atualização
 
-**O treino local, por si só, não dispara o deploy.** Para avaliar um treino sem fazer outro push, usar **Actions → Atualizar modelo de staging → Run workflow → dev**. O workflow 03 reutiliza a imagem publicada para esse commit e volta a executar o deploy. Mesmo que a versão escolhida seja a atual, o contentor é recriado. O botão requer que o workflow exista na branch predefinida. Até lá, a seleção já corre nos pushes de `dev` que passem o CI.
+- **Primeira instalação.** Em GitHub → Settings → Environments → staging, definir `MLFLOW_TRACKING_URI=http://10.6.0.80:5000` e um `MODEL_URI` numérico válido, por exemplo `models:/xgboost_v1/1`. Confirmar a versão real no MLflow. Um push para `dev` instala a imagem atualizada na VM3. Sem referência inicial, o deploy de código ainda permite o modelo de demonstração. A execução periódica precisa de uma referência real.
+- **Atualização automática.** O workflow 03 tem um agendamento para os minutos 07, 22, 37 e 52 de cada hora. O treino pode terminar em qualquer computador. Na próxima execução, o runner consulta o MLflow sem um novo push nem intervenção do colega. Pode haver atrasos no GitHub Actions. Não existe uma ligação direta entre o fim do treino e o início do job.
+- **Ativação.** O ficheiro 03 e o 02 que ele chama têm de chegar à branch predefinida do GitHub. Se for `main`, ter apenas o merge em `dev` ainda não ativa o agendamento. É necessário que o ambiente `staging` permita a execução a partir da branch predefinida sem aprovação manual. Confirmar também que o runner `monitoring` está online e que a imagem instalada pelo CI já contém os comandos `rank`, `probe` e `confirm`.
+- **Execução antecipada.** Em Actions → Atualizar modelo de staging → Run workflow, selecionar `dev`. O botão serve para testar ou antecipar uma verificação.
+- **Separação do código e do modelo.** Uma atualização periódica usa o ID da imagem do contentor `api-staging` na VM3. Mesmo que o agendamento seja executado a partir de `main`, não instala a imagem de produção. Sem melhoria compatível, a API continua a correr sem reinício. Num push para `dev`, a imagem de código é nova, por isso a API é atualizada mesmo que continue a servir o mesmo modelo.
 
-## 3. O que acontece aos modelos que já existem
+[Documentação do agendamento do GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-Em `models:/xgboost_v1/3`, o nome `xgboost_v1` identifica a variante do pipeline. O último número identifica a terceira versão registada desse pipeline. `xgboost_v3/1` é outra família. Não é a versão 3 de `xgboost_v1`.
+```mermaid
+flowchart TD
+    T["Treino V1 a V7"] --> M["Registo no MLflow da VM1"]
+    R["03 · Agendamento"] --> D["02 · Verificação na VM3"]
+    C["01 · Push para dev"] --> D
+    M --> D
+    D --> Q{"Há melhoria comparável?"}
+    Q -->|Sim| P["Testar candidata num contentor temporário"]
+    P --> V{"A API consegue prever?"}
+    V -->|Não| N{"Há outra candidata?"}
+    N -->|Sim| P
+    N -->|Não| A["Manter o modelo atual"]
+    Q -->|Não| A
+    V -->|Sim| S["Arrancar e testar a API em staging"]
+    S -->|Sucesso| G["Atribuir staging no MLflow"]
+    S -->|Falha| B["Tentar rollback"]
+```
 
-Os registos antigos mantêm os artefactos e as runs originais. Não há importação para outro nome, eliminação de versões ou necessidade de voltar a treinar um modelo que já tenha metadados válidos. O campo manual `candidate` e o mecanismo de promoção automática para produção da proposta anterior ficam de fora.
+## 3. Seleção entre variantes
 
-### Política implementada
+O nome do script identifica uma variante de treino. O MLflow mantém um contador de versões próprio em cada nome. Assim, `models:/xgboost_v7/1` pode superar `models:/xgboost_v1/8`. O número 1 numa família e o número 8 noutra não indicam qual é o melhor modelo.
 
-- No primeiro deploy real, configurar uma referência numérica válida, por exemplo `models:/xgboost_v1/1`. Se já existir `@staging` nessa família, o alias tem prioridade sobre o número configurado. O alias `champion` não serve de referência automática.
-- São consultadas as versões com número superior ao da referência, dentro do mesmo nome. Podem ter sido registadas antes deste PR. Não se escolhem automaticamente versões mais antigas ou de outras famílias.
-- Só contam versões `READY`, com run associada, ativa e `FINISHED`. São necessários os parâmetros `dataset_version` e `test_rows` e as métricas `f1_macro` e `recall_severe_delay` entre 0 e 1. Os valores de `dataset_version` e `test_rows` têm de coincidir com os da referência.
-- O F1 macro dá o mesmo peso às três classes. O recall de atrasos graves mede a fração dos voos com atraso grave que o modelo identifica. Uma candidata tem de melhorar pelo menos uma destas métricas sem piorar a outra.
-- Entre as candidatas elegíveis, ganha o maior F1 macro. Em empate, ganha o maior recall. Se ambas as métricas forem iguais, fica a versão de menor número entre as empatadas. Um empate com a referência mantém a referência.
-- Uma referência inválida interrompe a seleção antes da troca. Uma candidata com métricas ausentes ou incompatíveis é ignorada. Sem melhoria, mantém-se o modelo de referência. Na primeira instalação, a própria referência pode receber `@staging` depois dos testes.
+### Como o código decide
 
-### Exemplo ilustrativo
+1. **`registry()`** consulta todas as páginas de versões de `xgboost_v1` até `xgboost_v7`. Inclui modelos já existentes e preserva os seus artefactos. O código não precisa de importar os modelos para outro registo.
+2. **`rank()`** usa primeiro o URI numérico em serviço na VM3. Na primeira instalação consulta o alias `staging` existente ou, na sua ausência, o URI inicial. Uma divergência entre o serviço e o alias ou vários aliases de staging interrompem a atualização. Conferir o URI em `/metrics` e corrigir os aliases na VM1 antes de repetir.
+3. **`scores()`** procura a run associada. A versão tem de estar em `READY` e a run ativa e `FINISHED`. O seletor usa `f1_macro` e `recall_severe_delay` no intervalo de 0 a 1. Uma referência inválida bloqueia a troca. As candidatas com resultados incompletos são ignoradas.
+4. **`comparable()`** exige o mesmo `test_rows`. Aceita o mesmo `dataset_version`. Para os dois ficheiros padrão do projeto, `dataset_completo.v1.parquet` e `dataset_completo.v2.parquet`, permite nomes diferentes se os totais reais por classe também coincidirem. Obtém esses totais somando as linhas de `confusion_matrix.json` em ambas as runs. Sem esse artefacto válido, ignora a comparação entre ficheiros diferentes.
+5. Nenhuma das métricas pode descer e pelo menos uma tem de subir. O F1 macro dá igual peso às três classes. O recall grave indica a proporção dos atrasos graves identificados. A primeira prioridade entre as elegíveis é o F1 macro, a segunda o recall. Em igualdade entre candidatas melhores, desempata-se pelo nome e depois pelo número de versão. O empate com o modelo atual mantém o atual.
+6. **`probe()`** abre a API num processo isolado com o modelo candidato. Usa o carregamento real de `app.py`, os schemas e a função de `/classify` com dois voos. Não publica uma porta nem monta o volume de dados. Se falhar, o workflow tenta a próxima candidata sem parar a API ativa.
+7. Depois da troca, o 02 verifica por HTTP `/health`, `/classify` e o URI reportado em `/metrics`. Só então **`confirm()`** atribui `staging` à nova versão. Quando muda de família, remove o alias `staging` anterior. Não altera `champion`. Se falhar durante a troca efetiva do serviço, tenta o rollback e termina a execução.
 
-Todas as versões abaixo pertencem a `xgboost_v1` e têm avaliação comparável.
+### Exemplo fictício
 
-| Versão | F1 macro | Recall grave | Decisão |
+| Modelo | F1 macro | Recall grave | Resultado |
 |---|---:|---:|---|
-| 1 | 0,60 | 0,40 | Referência atual |
-| 2 | 0,65 | 0,38 | Excluída porque o recall desceu |
-| 3 | 0,62 | 0,41 | Elegível |
-| 4 | 0,62 | 0,44 | Escolhida pelo maior recall entre as empatadas em F1 |
+| `xgboost_v1/8` | 0,60 | 0,40 | Em serviço |
+| `xgboost_v2/4` | 0,70 | 0,36 | Excluído porque o recall piorou |
+| `xgboost_v7/1` | 0,67 | 0,48 | Primeiro a testar. Falha se precisar de histórico que a API não calcula |
+| `xgboost_v4/2` | 0,65 | 0,45 | Segunda opção. Só avança se passar os testes |
+| `xgboost_v1/9` | 0,62 | 0,44 | Alternativa caso as anteriores falhem |
 
-Se a versão 4 falhar em `/classify`, o workflow tenta repor a versão anterior. Não experimenta a versão 3 na mesma execução. Uma versão incompatível que continue a ganhar pelas métricas pode voltar a ser escolhida no deploy seguinte. Investigar a incompatibilidade antes de repetir.
+Se todas as candidatas falharem durante a verificação periódica, mantém-se V1/8. Um modelo incompatível pode voltar a ser testado no ciclo seguinte. A seleção é automática. A implementação das colunas históricas ou cíclicas em falta continua a depender da equipa de serving.
 
-## 4. Impacto no treino
+## 4. Impacto no treino e limites da comparação
 
 Os ficheiros `train_v1.py` a `train_v7.py`, os scripts de afinação, os pré-processamentos e o formato de registo existente ficam intactos. Os quatro campos usados na comparação já são registados pelos scripts do ZIP. Se algum nome mudar, a equipa deve atualizar em conjunto `scores()` e os testes de seleção.
 
@@ -72,7 +90,7 @@ Os valores de `dataset_version` e `test_rows` são verificações mínimas. Dois
 
 A pasta `src/flight_delay/serving/`, os contratos dos pedidos, as respostas, o SQLite e os Dockerfiles mantêm-se. O módulo novo fica em `src/flight_delay/staging.py`. A imagem da API já inclui `src/` e MLflow. O seletor é executado pelo deploy e não acrescenta consultas ao MLflow em cada previsão.
 
-O código de `serving/features.py` prepara os atributos de v1. Outras variantes usam, por exemplo, histórico de atrasos ou atributos cíclicos. Para passar para outra família, confirmar a assinatura do modelo, a disponibilidade dos dados no momento da previsão e a ordem e tipos das colunas. Só depois alterar o nome em `MODEL_URI`. Verificar também se a família de destino já tem um alias `staging`, pois este tem prioridade.
+O código de `serving/features.py` prepara os atributos de V1. Uma previsão bem-sucedida em dois exemplos confirma compatibilidade básica. Conferir também se os atributos disponíveis no momento da previsão têm o significado correto. Os testes não inventam informação histórica.
 
 | Dependência | API em `requirements-api.txt` | Treino Docker em `requirements.lock.txt` |
 |---|---:|---:|
@@ -84,30 +102,19 @@ Estas diferenças já existiam no ZIP e podem afetar o carregamento. Verificar o
 
 O endpoint `/metrics` expõe o URI configurado. A verificação depende do formato `model_info{model_uri="models:/xgboost_v1/4"} 1.0`. Se houver alterações ao nome, às etiquetas ou ao formato da métrica, atualizar também o passo de confirmação. O URI reportado não é uma verificação criptográfica do artefacto.
 
-## 6. Workflows, ficheiros e consequências do merge
+## 6. Ficheiros e consequências do merge
 
-| Evento | O que acontece |
+| Ficheiro | Função |
 |---|---|
-| PR para `dev` ou `main` | O workflow 01 corre lint, testes e build com smoke test nos runners do GitHub. O PR não publica a imagem nem faz deploy nas VMs. |
-| Merge ou push para `dev` | O 01 publica a imagem após os testes. O 02 seleciona e testa o modelo na VM3. Pode alterar `@staging`. |
-| Workflow 03 manual em `dev` | Chama o 02 apenas para staging. Não treina, não constrói uma nova imagem e não altera `champion`. |
-| Merge ou push para `main` | O 01 e o 02 atualizam o código de produção com o `MODEL_URI` de produção. O 04 aplica alterações de monitorização abrangidas pelos seus filtros. |
-| Execução manual do workflow 04 em `main` | Recria os serviços de monitorização da VM1 com a configuração de `main`. Mantém os volumes do Prometheus e do Grafana. |
+| `.github/workflows/01_continuous_integration.yml` | O PR executa testes e build sem deploy. Um push para `dev` ou `main` publica a imagem e chama o 02. |
+| `.github/workflows/02_continuous_deployment.yml` | Distingue deploy de código e atualização só de modelo. Serializa as alterações por ambiente. |
+| `.github/workflows/03_staging.yml` | Verificação automática e opção manual de staging. |
+| `src/flight_delay/staging.py` | Comparação, teste prévio de compatibilidade e gestão do alias. |
+| `tests/unit/test_staging.py` | Testes da política, das variantes e das salvaguardas. |
+| `deploy/prometheus/targets.yml` | O alvo de staging passa para `10.6.0.65:8001`. |
+| `docs/decisions/monitorizacao.md` e `docs/decisions/promocao_modelos.md` | Arquitetura e instruções da equipa. |
 
-O CI manual do workflow 01 continua sem fazer deploy. O workflow 02 é reutilizável e mantém uma execução de deploy por ambiente de cada vez.
-
-**Atenção ao primeiro merge em `main`.** O código de produção pode ser novamente publicado ao mesmo tempo que se atualizam os alvos. Verificar antes o `MODEL_URI` de produção. Se a referência apontar para `@staging`, o novo workflow bloqueia o deploy de produção.
-
-| Ficheiro no PR | Alteração |
-|---|---|
-| `.github/workflows/01_continuous_integration.yml` | Apenas comentários com a localização dos deploys. |
-| `.github/workflows/02_continuous_deployment.yml` | Escolha de runner, seleção e confirmação em staging, proteção contra `@staging` em produção, tratamento de falhas antes da troca e limpeza de imagens limitada à VM2. |
-| `.github/workflows/03_staging.yml` | Novo botão para repetir o deploy de staging em `dev`. |
-| `src/flight_delay/staging.py` | Consulta paginada do registo, leitura das runs, comparação e confirmação do alias. |
-| `tests/unit/test_staging.py` | Sete testes unitários sem dependência da VM1. |
-| `deploy/prometheus/targets.yml` | Alvo de staging alterado de `10.17.0.196:8001` para `10.6.0.65:8001`. |
-| `docs/decisions/monitorizacao.md` | Localização de staging atualizada. |
-| `docs/decisions/promocao_modelos.md` | Este documento. |
+A instalação da monitorização continua no workflow 04, na VM1. Quando o PR chegar a `main`, confirmar também a variável de produção. Um push para `main` continua a fazer deploy do código de produção.
 
 ## 7. O que falta confirmar e decidir
 
@@ -144,8 +151,10 @@ curl.exe -fsS http://10.17.0.196:8080/metrics | Select-String '^model_info'
 
 **Falhas em staging.** Uma falha de seleção ocorre antes de parar o serviço. Após o início da troca, se o arranque, os testes ou a confirmação falharem, o workflow tenta recriar o contentor com a imagem, o URI e o volume anteriores. No primeiro deploy sem versão anterior remove o contentor que falhou. Há uma possível interrupção durante a troca. O Docker e o MLflow não são atualizados numa única transação. Se houver um erro de rede durante a confirmação, comparar o alias real com `/metrics` antes de repetir.
 
-## 9. Testes e limites da verificação
+## 9. Verificação e operação
 
-Os sete testes unitários cobrem primeira seleção e confirmação separadas, empate e regressão, prioridade do alias existente, melhoria só no recall, runs e métricas inválidas, paginação e desempate, e rejeição de referências inválidas. Com o ambiente do projeto preparado, executar `python -m pytest tests/unit/test_staging.py -q` e depois a suite completa com `python -m pytest`.
+Antes do primeiro merge em `dev`, confirmar que as variantes partilham a mesma janela, classes e voos de avaliação. Totais iguais não provam identidade dos voos. Se não forem equivalentes, estabelecer uma base comum antes do deploy. Só utilizadores de confiança devem poder registar modelos, pois os contentores de teste carregam os artefactos. A VM3 precisa de memória para a API atual e uma candidata em simultâneo. As candidatas são testadas uma de cada vez.
 
-A preparação da entrega incluiu os sete testes sem servidor externo e uma simulação dos passos Bash com HTTP local, Docker e MLflow simulados. Falta executar o CI completo no GitHub e validar os modelos reais, o acesso entre VMs, a carga da VM3 e o rollback num ambiente controlado.
+Os testes unitários cobrem as sete variantes, a referência em serviço, métricas inválidas, empates, regressões, paginação, os ficheiros de avaliação e a mudança do alias entre nomes. Executar `python -m pytest tests/unit/test_staging.py -q` no ambiente do projeto.
+
+Para uma primeira verificação real, registar uma variante elegível em ambiente controlado. Conferir o resumo do job 03, o URI da VM3 e o alias no MLflow. Sem novos modelos, confirmar na execução seguinte que o ID do contentor se manteve. Verificar que o URI de produção e o alias `champion` permanecem iguais. Confirmar também os erros de compatibilidade, o consumo de memória e a recuperação após uma falha.
