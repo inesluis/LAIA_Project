@@ -7,8 +7,8 @@ O Prometheus e o Grafana correm na **VM1**, ao lado do MLflow.
 | VM | O que corre |
 |---|---|
 | VM1 (`10.6.0.80`) | MLflow e monitorização |
-| VM2 (`10.17.0.196`) | API de produção (e o staging, até passar para a VM3) |
-| VM3 (`10.6.0.65`) | API de staging (a transferir) e estrutura do treino |
+| VM2 (`10.17.0.196`) | API de produção |
+| VM3 (`10.6.0.65`) | API de staging e estrutura do treino |
 
 O enunciado descreve um mínimo de duas VMs, com a monitorização na de deploy. Dispondo de três, optámos por a separar dos ambientes vigiados.
 
