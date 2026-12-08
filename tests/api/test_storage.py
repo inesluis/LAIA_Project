@@ -76,7 +76,9 @@ def test_repeated_request_is_not_duplicated(client, tmp_path):
 def test_request_without_id_is_not_saved(client, tmp_path):
     # é o caso do smoke test do CI e do deploy
     assert client.post("/classify", json={"instances": [FLIGHT]}).status_code == 200
-    assert not (tmp_path / "monitoring.db").exists()
+    # a BD já existe (criada no arranque), mas fica vazia
+    assert query(tmp_path, "SELECT COUNT(*) FROM predictions") == [(0,)]
+    assert query(tmp_path, "SELECT COUNT(*) FROM flights") == [(0,)]
 
 
 def test_without_volume_nothing_is_saved(client, monkeypatch, tmp_path):
@@ -155,9 +157,19 @@ def old_database(tmp_path):
     db.close()
 
 
-def test_old_json_rows_are_copied_and_kept(client, tmp_path):
+def start_api(monkeypatch, tmp_path):
+    # Arranca a API só depois de a BD antiga existir (a fixture client arranca-a logo,
+    # e a migração corre no arranque).
+    monkeypatch.setattr(storage, "DATA_DIR", str(tmp_path))
+    return TestClient(app)
+
+
+def test_old_json_rows_are_copied_at_startup(monkeypatch, tmp_path):
     old_database(tmp_path)
-    client.post("/classify", json=CLASSIFY)
+    with start_api(monkeypatch, tmp_path) as client:
+        # migrado no arranque, antes de qualquer pedido
+        assert query(tmp_path, "SELECT COUNT(*) FROM flights WHERE request_id = 'antigo'") == [(1,)]
+        client.post("/classify", json=CLASSIFY)
     # dados antigos copiados para as tabelas novas...
     assert query(tmp_path, "SELECT origin, crs_dep_time FROM flights WHERE request_id = 'antigo'") == [("JFK", 830)]
     assert query(tmp_path, "SELECT arr_delay, weather_delay FROM outcomes WHERE request_id = 'antigo'") == [(30.0, 10.0)]
@@ -168,9 +180,20 @@ def test_old_json_rows_are_copied_and_kept(client, tmp_path):
     assert storage.load_history("live", "2025-05-01")["request_id"].tolist() == ["antigo"]
 
 
-def test_migration_runs_again_without_duplicating(client, tmp_path):
+def test_migration_runs_only_once(monkeypatch, tmp_path):
+    old_database(tmp_path)
+    with start_api(monkeypatch, tmp_path):
+        pass
+    assert query(tmp_path, "PRAGMA user_version") == [(storage.SCHEMA_VERSION,)]
+    with start_api(monkeypatch, tmp_path):  # segundo arranque: não volta a copiar
+        pass
+    assert query(tmp_path, "SELECT COUNT(*) FROM flights WHERE request_id = 'antigo'") == [(1,)]
+
+
+def test_requests_do_not_migrate(client, tmp_path):
+    # BD antiga a aparecer com a API já a correr: os pedidos não migram (só o arranque),
+    # para nunca atrasarem uma resposta.
+    (tmp_path / "monitoring.db").unlink()
     old_database(tmp_path)
     client.post("/classify", json=CLASSIFY)
-    storage._migrated.clear()               # simula um novo arranque da API
-    client.post("/classify", json=CLASSIFY)
-    assert query(tmp_path, "SELECT COUNT(*) FROM flights WHERE request_id = 'antigo'") == [(1,)]
+    assert query(tmp_path, "SELECT COUNT(*) FROM flights WHERE request_id = 'antigo'") == [(0,)]

@@ -20,7 +20,7 @@ from .config import MODEL_URI
 from .features_alterado import build_features, to_model_types
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
-from .storage import load_history, save_labels, save_predictions
+from .storage import init_db, load_history, save_labels, save_predictions
 
 # logger do uvicorn: as mensagens aparecem no "docker logs"
 logger = logging.getLogger("uvicorn.error")
@@ -41,6 +41,12 @@ async def lifespan(app: FastAPI):
     # assinatura do modelo no MLflow (colunas e tipos que aceita); o dummy não tem
     metadata = getattr(state["model"], "metadata", None)
     state["schema"] = metadata.get_input_schema() if metadata else None
+    # cria/migra a BD antes de aceitar pedidos. Uma falha não impede a API de prever:
+    # fica registada e a migração é tentada no próximo arranque.
+    try:
+        init_db()
+    except Exception:
+        logger.exception("erro a preparar a BD no arranque")
     metrics.MODEL_INFO.labels(MODEL_URI or "dummy").set(1)
     yield
     state.clear()

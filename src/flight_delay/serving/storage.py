@@ -9,7 +9,8 @@
 #
 # As colunas flight (predictions) e outcome (labels) eram JSON com os dados do voo e do
 # resultado. Desde que existem flights e outcomes ficam a NULL nas linhas novas; as linhas
-# antigas mantêm o JSON e são copiadas uma vez para as tabelas novas (_migrate).
+# antigas mantêm o JSON e são copiadas uma vez para as tabelas novas (init_db, chamada no
+# arranque da API).
 import json
 import logging
 import os
@@ -80,13 +81,16 @@ HISTORY_COLUMNS = [
     "crs_dep_time", "crs_elapsed_time", "arr_delay", "target",
 ]
 
-_migrated = set()  # BDs já migradas: a cópia dos JSON antigos corre uma vez por arranque da API
+# Versão do esquema guardada na própria BD (PRAGMA user_version). 0 = BD nova ou de uma versão
+# antiga; 1 = JSON antigos já copiados para flights/outcomes. Assim a cópia corre uma vez na
+# vida da BD, e não em cada arranque.
+SCHEMA_VERSION = 1
 
 
 def _migrate(db):
     # Copia as linhas antigas (JSON em predictions.flight e labels.outcome) para flights e
-    # outcomes. INSERT OR IGNORE: o que já foi copiado não se duplica nem se altera, por isso
-    # pode correr em todos os arranques. O JSON antigo fica onde está, como cópia de segurança.
+    # outcomes. INSERT OR IGNORE: se for interrompida e correr outra vez, não duplica nada.
+    # O JSON antigo fica onde está, como cópia de segurança.
     flight_values = ", ".join(f"json_extract(flight, '$.{f}')" for f in FLIGHT_FIELDS)
     outcome_values = ", ".join(f"json_extract(outcome, '$.{f}')" for f in OUTCOME_FIELDS)
     with db:
@@ -98,16 +102,27 @@ def _migrate(db):
             INSERT OR IGNORE INTO outcomes (request_id, position, {", ".join(_OUTCOME_COLS)}, raw)
             SELECT request_id, position, {outcome_values}, outcome
             FROM labels WHERE outcome IS NOT NULL""")
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")  # na mesma transação: tudo ou nada
 
 
 def _connect():
     path = os.path.join(DATA_DIR, "monitoring.db")
     db = sqlite3.connect(path, timeout=5)
     db.executescript(TABLES)  # cria as tabelas que faltarem (também antes de uma leitura)
-    if path not in _migrated:
-        _migrate(db)
-        _migrated.add(path)
     return db
+
+
+def init_db():
+    # Chamada uma vez no arranque da API (lifespan), antes de aceitar pedidos: cria as tabelas
+    # e, se a BD ainda não foi migrada, copia os JSON antigos. Pode demorar com muitas linhas,
+    # por isso não pode ficar no caminho de um /classify.
+    if not os.path.isdir(DATA_DIR):
+        return
+    with closing(_connect()) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
+            logger.info("a migrar a BD para as tabelas flights/outcomes...")
+            _migrate(db)
+            logger.info("migração concluída")
 
 
 def _write(work):
