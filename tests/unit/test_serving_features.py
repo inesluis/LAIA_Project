@@ -1,4 +1,4 @@
-"""Features por linha da serving (serving/features_alterado.py) = as do treino de cada versão.
+"""Features por linha da serving (serving/features.py) = as do treino de cada versão.
 
 Os mesmos voos passam pelo prepare_data de cada versão (v1-v7) e pelo build_features da
 serving. Todas as colunas por linha que o modelo dessa versão recebe têm de existir na
@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flight_delay.serving.features_alterado import build_features
+from flight_delay.serving.features import build_features
 
 VERSIONS = [f"v{i}" for i in range(1, 8)]
 AIRPORTS = {"ATL": (10397, 13), "JFK": (12478, 36), "LAX": (12892, 6), "ORD": (13930, 17)}
