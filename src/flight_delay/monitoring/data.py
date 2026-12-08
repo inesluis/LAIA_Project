@@ -14,7 +14,7 @@ DAILY = "%Y-%m-%dT00:00:00Z"
 def confusion_counts(db_path, mode="live", window=HOURLY, group=None):
     """Quantos voos há por janela, [grupo], label real e previsão. Só voos que já têm label.
     A janela é a da previsão (`received_at`), não a da chegada da label.
-    Abre o ficheiro só em leitura: nunca bloqueia a escrita da API."""
+    Abre o ficheiro só em leitura; não bloqueia a API porque ela o põe em modo WAL (storage.py)."""
     if group is not None and group not in GROUPS:
         raise ValueError(f"group tem de ser um de {GROUPS}")
     group_sql = f"json_extract(p.flight, '$.{group}') AS {group}," if group else ""
