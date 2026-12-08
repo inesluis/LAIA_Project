@@ -101,18 +101,28 @@ INTERACTION_FEATURES: List[str] = [ 'ROUTE', 'AIRLINE_ORIG', 'AIRLINE_DEST', 'AI
 TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID' ] + INTERACTION_FEATURES
 
 
-## V8
+## Serving das V1-V7 (features calculadas na API)
 
-Alterações face à V7:
-- Mesmas features, encoding e parâmetros que a V7 (train_v8 usa o best_params_v7.json). Muda só ONDE se calculam as features por linha: horas e minutos previstos, MILESPERMINUTE e cíclicas.
-- Essas features saem do data_engineering e passam a ser o primeiro passo do pipeline sklearn (src/flight_delay/training/pipeline_steps/row_features.py, FunctionTransformer). O data_engineering fica só com o que depende de outros voos (histórico) e já não apaga CRSDEPTIME/CRSARRTIME, que o pipeline precisa.
-- Motivo: na V7 estas contas estavam duplicadas no serving (src/flight_delay/serving/features.py), com o risco de as duas versões divergirem. Na V8 vão dentro do modelo e a serving deixa de as calcular.
-- O pickle do modelo só guarda a referência à função (pipeline_steps.row_features.add_row_features), não o código. Por isso o train_v8 passa code_paths=[pipeline_steps/] ao log_model: a pasta é copiada para dentro do artefacto (code/pipeline_steps/) e o MLflow põe-na no sys.path ao carregar o modelo. Cada versão do modelo leva a cópia do código com que foi treinada.
-- O pipeline_steps/ só pode importar bibliotecas que existem na imagem da API (numpy, pandas, scikit-learn) e não pode importar outros módulos do projeto.
-- O modelo passa a receber só as colunas que usa (MODEL_INPUT_COLUMNS no train_v8), que são também a assinatura no MLflow: as colunas que a serving tem de enviar.
-- Pequena diferença: CRSELAPSEDTIME em falta, zero ou negativo dá MILESPERMINUTE = NaN em vez de divisão por zero. No treino estes voos já são removidos pelo clean_flight_data, por isso não muda nada.
-- Precisão do histórico: no _rolling_landed, a soma acumulada passa a ser feita em float64 (np.cumsum(..., dtype='float64')). Na V2-V7 era em float32 (para poupar memória), mas com 13,6 M de voos a soma acumulada dos atrasos chega a valores em que o float32 já não é exato: as médias das janelas curtas ficavam com um erro de ~1 min em média (até ~5 min) nas *_MEANDELAY_LAST5 e ~0,35 min nas *_LAST50. As contagens (SEVERE, PCT_DELAYED) não eram afetadas. Os valores e as features continuam em float32; só o array temporário das somas passa a float64 (~55 MB a mais no pico, contra vários GB do dataset).
-- Verificação: com dados sintéticos, as 58 colunas do modelo e o predict_proba são iguais aos da V7 (em dados pequenos o float32 ainda é exato). Um modelo guardado com code_paths carrega num processo sem o repositório no sys.path; sem code_paths falha com "No module named 'pipeline_steps'". No treino com o dataset completo as métricas devem ficar muito próximas das da V7, mas não exatamente iguais, por causa da correção de precisão.
+Decisão:
+- Os modelos registados no MLflow (xgboost_v1 ... xgboost_v7) recebem as features por linha já calculadas. Para qualquer um poder ser servido sem novo treino, a API calcula as colunas que a assinatura do modelo carregado pede. Os pré-processamentos e os scripts de treino ficam como estão.
+- Foi considerada uma V8 com as features por linha dentro do pipeline sklearn (enviadas com o modelo por code_paths). Foi abandonada: obrigava a retreinar as 7 versões e a adaptar os 7 finetunes, e os modelos já registados continuariam a precisar destas contas na API.
+
+Colunas por versão (assinatura no MLflow = colunas do prepare_data menos TARGET):
+- V1: 20 colunas: base (com YEAR), horas e minutos previstos, MILESPERMINUTE.
+- V2-V5 e V7: 60 colunas: as da V1 + ORIGIN (código IATA) + 33 de histórico + 6 cíclicas (a V2 calcula as cíclicas mas não as usa no modelo).
+- V6: 67 colunas: as da V7 + 7 interações (ROUTE, AIRLINE_ORIG, AIRLINE_DEST, AIRLINE_DEPHOUR, ORIG_MONTH, ORIG_DEPHOUR, DEST_ARRHOUR).
+- As features de histórico são iguais nas V2-V7: as funções que as calculam (incluindo clean_flight_data e add_target, que decidem que voos contam) são idênticas, são calculadas antes de qualquer outra feature, e com os mesmos voos dão exatamente os mesmos valores. As diferenças entre versões (encoding, cíclicas, interações) não lhes tocam.
+
+Como a API prepara os dados (rascunho src/flight_delay/serving/app_alterado.py + features_alterado.py; substitui o app.py depois do pull request):
+- build_features calcula todas as colunas por linha que alguma versão pede, com as fórmulas do data_engineering de cada versão.
+- As features de histórico (features/history.py, com a BD) só são calculadas se a assinatura as pedir: com a V1 a BD nem é lida.
+- select_for_model fica só com as colunas da assinatura, pela ordem dela. Se o modelo pedir uma coluna que a API não calcula, o pedido dá erro 500 e o log diz qual (o seletor de staging passa à candidata seguinte).
+- Diferenças face ao treino, só em valores que o treino nunca vê: tempo de voo em falta, zero ou negativo dá MILESPERMINUTE = NaN (o treino remove esses voos); companhia em falta dá interações em falta; colunas inteiras em falta passam a 0, porque a assinatura não aceita NaN em inteiros.
+- Teste de paridade (tests/unit/test_serving_features.py): os mesmos voos passam pelo prepare_data de cada versão (V1-V7) e pelo build_features; todas as colunas por linha têm de ser iguais (inteiros sem tolerância, floats com 1e-6).
+
+Nota sobre a precisão do histórico (para um próximo treino, não aplicada):
+- No _rolling_landed das V2-V7 a soma acumulada é feita em float32. Com 13,6 M de voos a soma acumulada dos atrasos chega a valores em que o float32 já não é exato: as médias das janelas curtas ficam com um erro de ~1 min em média (até ~5 min) nas *_MEANDELAY_LAST5 e ~0,35 min nas *_LAST50. As contagens (SEVERE, PCT_DELAYED) não são afetadas.
+- A correção é acumular em float64 (np.cumsum(..., dtype='float64')), ~55 MB a mais no pico. Não foi aplicada para não mudar os pré-processamentos dos modelos registados. Na API o histórico é calculado em float64, mas com poucos dias de dados o float32 também seria exato, por isso não há diferença prática.
 
 
 ## Trabalho futuro: features de histórico com dados live (atraso das labels)

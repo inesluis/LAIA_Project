@@ -1,8 +1,11 @@
 # Serviço de inferência: classificação da severidade de atrasos de voos
 
-# RASCUNHO: versão com features de histórico. Usa funções que ainda não existem
-# (compute_history, history_queries, count_missing_history) e só corre depois de serem
-# criadas. load_history já existe no storage.py.
+# RASCUNHO: versão com features de histórico, para servir qualquer modelo registado
+# (xgboost_v1 ... xgboost_v7). Calcula as colunas que a assinatura do modelo carregado pede:
+# as features por linha (features_alterado.py) e, se o modelo as pedir, as de histórico
+# (features/history.py + BD). Substitui o app.py depois do pull request. Antes disso falta:
+#   - airportsdata no requirements-api.txt (o features/history.py importa-o);
+#   - a métrica de voos sem histórico (metrics.py, a cargo da colega).
 
 import logging
 import time
@@ -11,13 +14,13 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-# Funções partilhadas com o treino (a criar em src/flight_delay/features/): o treino e o
-# serving calculam o histórico com o mesmo código, para as features não divergirem.
-from flight_delay.features.history import compute_history, history_queries
+# Histórico calculado com as mesmas regras do treino (testado contra o preprocessing_v7
+# em tests/unit/test_history.py).
+from flight_delay.features.history import HISTORY_FEATURES, compute_history, history_queries
 
 from . import metrics
 from .config import MODEL_URI
-from .features_alterado import build_features, to_model_types
+from .features_alterado import build_features, select_for_model, to_model_types
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
 from .storage import init_db, load_history, save_labels, save_predictions
@@ -97,6 +100,12 @@ def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
     return compute_history(queries, landed)
 
 
+def needs_history(schema) -> bool:
+    # A v1 não tem features de histórico: para ela nem se lê a BD.
+    # Sem assinatura (modelo dummy) calcula-se tudo.
+    return schema is None or bool(set(schema.input_names()) & set(HISTORY_FEATURES))
+
+
 @app.post("/classify", response_model=ClassifyResponse)
 def classify(req: ClassifyRequest):
     logger.info("classify request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.instances))
@@ -108,13 +117,15 @@ def classify(req: ClassifyRequest):
     # uma linha por registo, pela ordem recebida -> ordem preservada.
     df = pd.DataFrame([r.model_dump() for r in req.instances])
 
+    schema = state["schema"]
     try:
-        features = build_features(df)          # campos do pedido com os nomes do treino
-        history = history_features(df, req.mode)
-        features = features.join(history)      # junta pelo índice -> mesma ordem do pedido
-        # tipos exatos da assinatura (o MLflow recusa, por ex., int64 onde espera int32)
-        features = to_model_types(features, state["schema"])
-        # horas, MILESPERMINUTE e cíclicas são calculadas dentro do modelo (v8, code_paths)
+        features = build_features(df)          # todas as colunas por linha das v1-v7
+        if needs_history(schema):
+            history = history_features(df, req.mode)
+            features = features.join(history)  # junta pelo índice -> mesma ordem do pedido
+        # só as colunas que este modelo pede, com os tipos exatos da assinatura
+        # (o MLflow recusa, por ex., int64 onde espera int32)
+        features = to_model_types(select_for_model(features, schema), schema)
         preds = [str(p) for p in state["model"].predict(features)]
         preds = [NUMERIC_TO_LABEL.get(p, p) for p in preds]
     except Exception:
@@ -127,9 +138,8 @@ def classify(req: ClassifyRequest):
 
     save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
     metrics.count_classes(metrics.PREDICTIONS, req.mode, preds)
-    # voos previstos sem histórico (arranque a frio, grupos com poucos pedidos):
-    # mostra no Grafana quanto as features de histórico diferem das do treino
-    metrics.count_missing_history(req.mode, history)
+    # TODO (colega, metrics.py): contar os voos previstos sem histórico (arranque a frio,
+    # grupos com poucos pedidos), para ver no Grafana quanto diferem do treino.
 
     return ClassifyResponse(classifications=preds)
 
