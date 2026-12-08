@@ -16,6 +16,10 @@ O enunciado descreve um mínimo de duas VMs, com a monitorização na de deploy.
 
 Automaticamente, pelo workflow `.github/workflows/04_monitoring.yml`, no runner `tracking` da VM1: corre quando entram no `main` alterações à monitorização, ou manualmente no separador Actions. A password do Grafana vem do secret `GRAFANA_PASSWORD`.
 
+### Exportador de qualidade e drift
+
+Corre na **VM2** (contentor `api-exporter`, porta 9101), porque lê o `monitoring.db` do volume da API de produção. É arrancado pelo workflow `.github/workflows/02_continuous_deployment.yml` em cada deploy de produção, com a mesma imagem da API (`python -m flight_delay.monitoring.exporter`). De 5 em 5 minutos calcula o macro-F1 (global, por companhia e por origem) e o PSI das entradas; o Prometheus da VM1 vai buscar os valores.
+
 ## Razões
 
 1. A monitorização fica fora das máquinas onde correm as APIs: uma falha da VM2 ou da VM3 continua a gerar alertas.
