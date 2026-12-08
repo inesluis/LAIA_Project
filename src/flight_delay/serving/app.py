@@ -1,9 +1,13 @@
 # Serviço de inferência: classificação da severidade de atrasos de voos 
 
 import logging
+import time
 from contextlib import asynccontextmanager
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from . import metrics
+from .config import MODEL_URI
 from .features import build_features
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
@@ -22,10 +26,30 @@ state = {}
 async def lifespan(app: FastAPI):
     # carrega o modelo uma única vez (no arranque) e não em cada pedido 
     state["model"] = load_model()
+    metrics.MODEL_INFO.labels(MODEL_URI or "dummy").set(1)
     yield
     state.clear()
 
 app = FastAPI(title="Flight Delay Severity API", lifespan=lifespan)
+
+@app.middleware("http")
+async def measure(request: Request, call_next):
+    path = request.url.path
+    if path not in metrics.TRACKED_PATHS:
+        return await call_next(request)
+    start = time.perf_counter()
+    status = 500  # fica assim se houver uma exceção não tratada
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        metrics.REQUESTS.labels(path, str(status)).inc()
+        metrics.LATENCY.labels(path).observe(time.perf_counter() - start)
+
+@app.get("/metrics")
+def prometheus_metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 @app.get("/health")
 def health():
@@ -54,6 +78,7 @@ def classify(req: ClassifyRequest):
         raise HTTPException(status_code=500, detail="Saída do modelo inválida.")
 
     save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
+    metrics.count_classes(metrics.PREDICTIONS, req.mode, preds)
 
     return ClassifyResponse(classifications=preds)
 
@@ -62,4 +87,5 @@ def labels(req: LabelsRequest):
     # Guardar (por request_id, separando sandbox de live) é preciso para a monitorização.
     logger.info("labels request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.labels))
     save_labels(req.request_id, req.mode, req.labels, req.outcomes)
+    metrics.count_classes(metrics.LABELS, req.mode, req.labels)
     return {"status": "received"}

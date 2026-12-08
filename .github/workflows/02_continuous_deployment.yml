@@ -1,6 +1,6 @@
-# CD — Deploy da API na VM2
+# CD — Deploy da API na VM3 (staging) ou na VM2 (production)
 #
-# Chamado pelo 01_continuous_integration.yml depois de um push para dev ou main.
+# Chamado pelo CI após um push ou pelo workflow 03 para atualizar staging.
 # Põe a correr a imagem que o CI já testou e enviou para o GHCR (etiqueta = SHA do commit).
 #
 #   staging    -> container api-staging, porta 8001  (branch dev)
@@ -19,6 +19,10 @@ on:
       environment:        # staging ou production
         required: true
         type: string
+      refresh_only:
+        description: Usar a imagem já instalada na VM3 e só trocar se o modelo mudar
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,8 +30,11 @@ permissions:
 
 jobs:
   deploy:
+    if: ${{ !inputs.refresh_only || inputs.environment == 'staging' }}
     name: Deploy (${{ inputs.environment }})
-    runs-on: [self-hosted, model-serving]   # runner da VM2
+    runs-on:
+      - self-hosted
+      - ${{ inputs.environment == 'staging' && 'monitoring' || 'model-serving' }}
     environment: ${{ inputs.environment }}  # variáveis próprias de cada ambiente (ex.: MODEL_URI)
 
     # Um deploy de cada vez por ambiente; o seguinte espera na fila.
@@ -51,6 +58,10 @@ jobs:
             echo "::error::Faltam MODEL_URI ou MLFLOW_TRACKING_URI nas variáveis do GitHub (environment production ou repositório)."
             exit 1
           fi
+          if [[ "$MODEL_URI" == *@staging ]]; then
+            echo "::error::Produção requer uma versão aprovada manualmente. Não uses @staging."
+            exit 1
+          fi
           echo "Modelo: $MODEL_URI (MLflow: $MLFLOW_TRACKING_URI)"
 
       - name: Definir container, porta e imagem
@@ -66,6 +77,7 @@ jobs:
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/api" >> "$GITHUB_ENV"
 
       - name: Login no GHCR
+        if: ${{ !inputs.refresh_only }}
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -75,7 +87,7 @@ jobs:
       # Guarda a imagem que está a correr agora, para o rollback.
       - name: Guardar a versão atual
         run: |
-          PREVIOUS=$(docker inspect --format '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || true)
+          PREVIOUS=$(docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null || true)
           # O modelo com que o container atual arrancou (vazio = modelo dummy)
           PREVIOUS_MODEL_URI=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null \
             | sed -n 's/^MODEL_URI=//p' || true)
@@ -83,21 +95,70 @@ jobs:
           echo "PREVIOUS=$PREVIOUS" >> "$GITHUB_ENV"
           echo "PREVIOUS_MODEL_URI=$PREVIOUS_MODEL_URI" >> "$GITHUB_ENV"
 
-      - name: Arrancar a versão nova
+      - name: Usar a imagem instalada ou obter a publicada pelo CI
+        env:
+          REFRESH: ${{ inputs.refresh_only }}
         run: |
-          docker pull "$IMAGE:$GITHUB_SHA"
+          if [[ "$REFRESH" == true ]]; then
+            : "${PREVIOUS:?Faz primeiro o deploy de dev na VM3}"
+            echo "API_IMAGE=$PREVIOUS" >> "$GITHUB_ENV"
+          else
+            docker pull "$IMAGE:$GITHUB_SHA"
+            echo "API_IMAGE=$IMAGE:$GITHUB_SHA" >> "$GITHUB_ENV"
+          fi
+
+      - name: Selecionar e testar candidatas de V1 a V7 sem parar a API
+        id: selection
+        if: inputs.environment == 'staging'
+        env:
+          REFRESH: ${{ inputs.refresh_only }}
+        run: |
+          if [[ -z "$MODEL_URI$PREVIOUS_MODEL_URI" ]]; then
+            if [[ "$REFRESH" == true ]]; then
+              echo "::error::Configura a referência inicial em staging.MODEL_URI."
+              exit 1
+            fi
+            echo "::warning::Staging sem referência. A API vai usar o dummy."
+            exit 0
+          fi
+          : "${MLFLOW_TRACKING_URI:?Define o MLflow da VM1 no ambiente staging}"
+          ranking=$(docker run --rm -e MLFLOW_TRACKING_URI -e MODEL_URI -e PREVIOUS_MODEL_URI \
+            "$API_IMAGE" python -m flight_delay.staging rank)
+          while IFS= read -r uri; do
+            [[ "$uri" =~ ^models:/xgboost_v[1-7]/[1-9][0-9]*$ ]] || exit 1
+            if [[ "$REFRESH" == true && "$uri" == "$PREVIOUS_MODEL_URI" ]]; then
+              echo "Sem melhoria compatível. Mantém-se $uri." >> "$GITHUB_STEP_SUMMARY"
+              echo "unchanged=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if docker run --rm -e MLFLOW_TRACKING_URI -e MODEL_URI="$uri" -e DATA_DIR= \
+              "$API_IMAGE" python -m flight_delay.staging probe; then
+              echo "MODEL_URI=$uri" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::warning::$uri falhou o teste da API. A tentar a próxima versão."
+          done <<< "$ranking"
+          echo "::error::Nenhuma versão compatível. A API anterior continua a correr."
+          exit 1
+
+      - name: Arrancar a versão nova
+        id: start
+        if: steps.selection.outputs.unchanged != 'true'
+        run: |
           docker rm -f "$CONTAINER" || true
           docker run -d --name "$CONTAINER" --restart unless-stopped -p "$PORT:8000" \
             -e MODEL_URI -e MLFLOW_TRACKING_URI \
             -v "$CONTAINER-data:/data" \
-            "$IMAGE:$GITHUB_SHA"
+            "$API_IMAGE"
 
       # O mesmo teste do CI (01_continuous_integration.yml). Se mudar aqui, mudar também lá.
-      # Só a espera é diferente: o CI usa o dummy; aqui o modelo vem do MLflow (cerca de 1m20).
+      # Só a espera é diferente: o CI usa o dummy; aqui o modelo vem do MLflow (cerca de 1m20)
+      # e, na primeira vez, a API migra a BD do volume antes de responder.
       - name: Smoke test
+        if: steps.start.outcome == 'success'
         run: |
-          # Esperar que a API arranque (até 90 tentativas, de 2 em 2 segundos)
-          curl -fsS --retry 90 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
+          # Esperar que a API arranque (até 300 tentativas, de 2 em 2 segundos, ~10 min)
+          curl -fsS --retry 300 --retry-delay 2 --retry-all-errors "http://localhost:$PORT/health"
           echo
 
           # Pedido de exemplo ao /classify, no formato do enunciado
@@ -122,9 +183,21 @@ jobs:
           print("Smoke test OK:", labels)
           '
 
-      # Só corre se um passo anterior falhou.
+      - name: Confirmar no MLflow a versão testada em staging
+        if: steps.start.outcome == 'success' && inputs.environment == 'staging' && env.MODEL_URI != ''
+        run: |
+          curl -fsS "http://localhost:$PORT/metrics" |
+            grep -Fx -- "model_info{model_uri=\"${MODEL_URI}\"} 1.0"
+          docker exec "$CONTAINER" python -m flight_delay.staging confirm
+          echo "Staging confirmado: $MODEL_URI" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Limpar o primeiro deploy de staging se falhar
+        if: failure() && inputs.environment == 'staging' && (steps.start.outcome == 'success' || steps.start.outcome == 'failure') && env.PREVIOUS == ''
+        run: docker rm -f "$CONTAINER" || true
+
+      # Uma falha de seleção ocorre antes da troca e mantém o serviço atual intacto.
       - name: Rollback para a versão anterior
-        if: failure() && env.PREVIOUS != ''
+        if: failure() && (steps.start.outcome == 'success' || steps.start.outcome == 'failure') && env.PREVIOUS != ''
         run: |
           docker logs --tail 50 "$CONTAINER" || true
           docker rm -f "$CONTAINER" || true
@@ -139,11 +212,33 @@ jobs:
 
       # Etiqueta que mostra no GHCR que versão está em cada ambiente.
       - name: Etiquetar a imagem como :${{ inputs.environment }}
+        if: ${{ !inputs.refresh_only }}
         run: |
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:$ENVIRONMENT"
           docker push "$IMAGE:$ENVIRONMENT"
 
+      # Calcula o macro-F1 e o drift a partir do volume da API e expõe-nos na porta 9101.
+      # Depois do rollback de propósito: se falhar, a API nova fica a correr.
+      # O volume não pode ser :ro (a BD está em modo WAL). Sem healthcheck: o da imagem é o da API.
+      - name: Arrancar o exportador de qualidade e drift
+        if: inputs.environment == 'production'
+        run: |
+          docker rm -f api-exporter || true
+          docker run -d --name api-exporter --restart unless-stopped --no-healthcheck \
+            -p 9101:9101 -v "$CONTAINER-data:/data" \
+            "$API_IMAGE" python -m flight_delay.monitoring.exporter
+          # Só aparece um valor > 0 depois de a primeira leitura da BD correr bem
+          for _ in $(seq 60); do
+            if curl -fsS http://localhost:9101/metrics | grep '^flights_exporter_last_success_seconds [1-9]'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs --tail 50 api-exporter
+          exit 1
+
       # Apaga imagens que nenhum container usa (a VM2 tem pouco disco).
       # As versões antigas continuam no GHCR.
       - name: Limpar imagens antigas
+        if: inputs.environment == 'production'
         run: docker image prune -af

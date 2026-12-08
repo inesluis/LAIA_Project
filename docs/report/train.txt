@@ -1,11 +1,47 @@
 Criação docs: 17/11
-Ultima atualização: 17/11
+Ultima atualização: 01/12
 
 ## V1
+
+O ficheiro train_vN.py (src/flight_delay/training/) faz o treino final do modelo de cada versão e regista-o no MLflow. Usa o preprocessing_vN.py correspondente para preparar os dados e os hiperparâmetros encontrados no fine tuning (best_params/best_params_vN.json). Treina um pipeline (pré-processador + XGBoost) com os dados de desenvolvimento (2022 e 1.º semestre de 2023) e avalia-o no teste cego (2.º semestre de 2023), o mesmo corte usado no fine tuning. No fim regista no MLflow os parâmetros, as métricas e o próprio pipeline, que fica no Model Registry pronto a ser carregado pela API.
+Cada versão corresponde a uma experiência. As versões de treino e de pré-processamento são lidas dos nomes dos ficheiros e registadas no MLflow (train_version, preprocessing_version), por isso as alterações de cada versão estão descritas abaixo.
 
 - Temos uma função que vai buscar ao nomes dos ficheiros de pré-processamento e de treino a versão corrente para dar log no mlflow
 - Temos funções, depois, para configurar o mlflow, verificar se já existe experiência carregando se sim ou criando se não.
 - Temos uma função para carregar os melhores parâmetros obtidos do fine tuning. Não esquecer de alterar o nome do ficheiro quando tiver obtido novos resultados.
 - De seguida, temos uma função para carregar os dados (.parquet) e outra para fazer o split dos dados garantido os 6 meses para teste tal como feito no fine tuning.
-- Finalmente, temos a função train. Nela começamos por usar o prepare_data do preprocessing e fazemos o split dos dados. Instanciamos o xgboost com random_state de 42, treinar em cpu pelo facto de a vm não ter GPU ,num_class 3 e com os best_params obtidos do pré-processamento. Um pipeline com preprocessor criado a partir de um build_processor do ficheiro de preprocessamento e com o modelo xgboost descrito anteriormente é criado. Começa-se então a run do mlflow com o nome xgb_v1. Dentro de um ciclo try, except dá-se fit dos X_train e y_train usando o pipeline e prevê-se os dados de teste. São calculados métricas, como o f1-score macro , a accuracy, o recall e precision para cada classe. Passamos agora a dar log a coisas importantes envolvendo todo este processo, entre elas: model_type, dataset_version, train_version, preprocessing_version, número de linhas no treino e teste, distribuição do target no treino e teste, e as métricas, o classification report e a matriz de confusão. Logamos, por fim, o modelo no mlflow com o pipeline com a assinatura de 100 linha randoms dos dados de treino. 
-# Duvida: problema fazer fine tuning em GPU e depois treinar em CPU?
+- Finalmente, temos a função train. Nela começamos por usar o prepare_data do preprocessing e fazemos o split dos dados. Instanciamos o xgboost com random_state de 42, treinar em cpu pelo facto de a vm não ter GPU ,num_class 3 e com os best_params obtidos do fine tuning. Um pipeline com preprocessor criado a partir de um build_processor do ficheiro de preprocessamento e com o modelo xgboost descrito anteriormente é criado. Começa-se então a run do mlflow com o nome xgb_v1. Dentro de um ciclo try, except dá-se fit dos X_train e y_train usando o pipeline e prevê-se os dados de teste. São calculados métricas, como o f1-score macro , a accuracy, o recall e precision para cada classe. Passamos agora a dar log a coisas importantes envolvendo todo este processo, entre elas: model_type, dataset_version, train_version, preprocessing_version, número de linhas no treino e teste, distribuição do target no treino e teste, e as métricas, o classification report e a matriz de confusão. Logamos, por fim, o modelo no mlflow com o pipeline com a assinatura de 100 linha randoms dos dados de treino. 
+## V2
+
+Alterações face à V1:
+- Usa o preprocessing_v2 (features de histórico e de contexto) e os parâmetros do finetune_v2 (best_params_v2.json).
+- O dataset por omissão passa a ser o dataset_completo.v2.parquet (antes dataset_completo.v1.parquet). Pode ser alterado com a variável de ambiente DATA_PATH.
+- Variáveis de ambiente: localmente passa a ler o .env da raiz do projeto (load_dotenv). No Docker o .env não entra na imagem e as variáveis vêm do env_file do docker compose.
+- O nome da experiência por omissão no MLflow passa de "flight_delay" para "flight-delay-prediction". Pode ser alterado com a variável MLFLOW_EXPERIMENT_NAME.
+- Memória: o dataset original e o dataset preparado são libertados (del) assim que deixam de ser precisos, o que poupa cerca de 2-3 GB durante o treino.
+- Passa a registar também no MLflow o nome do ficheiro de parâmetros usado (best_params_file).
+
+## V3
+
+Alterações face à V2:
+- Única diferença: usa o preprocessing_v3 (features cíclicas).
+- Continua a usar o best_params_v2.json, porque não houve fine tuning v3. Fica registado no MLflow através do best_params_file.
+
+## V4
+
+Alterações face à V3:
+- Usa o preprocessing_v4 (TargetEncoder em todas as categóricas) e os parâmetros do finetune_v4 (best_params_v4.json).
+- O ficheiro de parâmetros passa a ter também o smooth do TargetEncoder. O train separa-o dos parâmetros do XGBoost e passa-o ao build_preprocessor. Se o ficheiro não tiver smooth, usa-se o valor 'auto'. O smooth continua a ser registado no MLflow junto com os outros parâmetros.
+- O TargetEncoder precisa do target no fit, mas não foi preciso alterar nada: o pipeline.fit(X_train, y_train) já o passa ao pré-processador.
+- O nome do run (xgb_vN) e do modelo registado (xgboost_vN) passam a ser gerados a partir da versão do ficheiro. Assim, as versões seguintes só alteram o import do preprocessing e o nome do ficheiro de parâmetros.
+- Os ficheiros de parâmetros passam para a pasta best_params/. Esta alteração foi feita em todas as versões de treino (V1 a V6).
+
+## V5
+
+Alterações face à V4:
+- Única diferença: usa o preprocessing_v5 (OrdinalEncoder nas colunas com poucas categorias, TargetEncoder nas restantes) e o best_params_v5.json.
+
+## V6
+
+Alterações face à V5:
+- Única diferença: usa o preprocessing_v6 (V5 + interações entre colunas) e o best_params_v6.json.

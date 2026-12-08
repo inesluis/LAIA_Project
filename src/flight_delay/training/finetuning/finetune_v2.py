@@ -4,7 +4,7 @@ finetune_v2.py
 Otimização de hiperparâmetros do XGBoost (Optuna + TimeSeriesSplit) com o pré-processamento v2.
 No fim, os melhores parâmetros são guardados em best_params_v2.json, que o train_v2.py lê.
 
-Correr a partir de qualquer pasta com:  python src/flight_delay/training/finetune_v2.py
+Correr a partir de qualquer pasta com:  python src/flight_delay/training/finetuning/finetune_v2.py
 Variáveis de ambiente opcionais:
   DATA_PATH   caminho do dataset (por omissão <raiz>/data/dataset_completo.v2.parquet)
   XGB_DEVICE  'cuda' (omissão) ou 'cpu'
@@ -15,6 +15,7 @@ import gc
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -25,7 +26,13 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import TimeSeriesSplit
 from xgboost import XGBClassifier
 
-from preprocessing.preprocessing_v2 import (
+BASE_DIR = Path(__file__).resolve().parent      # .../training/finetuning
+TRAINING_DIR = BASE_DIR.parent                   # .../training
+REPO_ROOT = TRAINING_DIR.parents[2]
+# O pacote preprocessing está em training/: torná-lo importável a partir desta subpasta
+sys.path.insert(0, str(TRAINING_DIR))
+
+from preprocessing.preprocessing_v2 import (  # noqa: E402 (precisa do sys.path acima)
     CATEGORICAL_FEATURES,
     NUMERIC_FEATURES,
     TARGET_COLUMN,
@@ -34,8 +41,6 @@ from preprocessing.preprocessing_v2 import (
     prepare_data,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
-REPO_ROOT = BASE_DIR.parents[2]
 
 
 def version_from_filename(path: str | Path) -> str:
@@ -48,7 +53,7 @@ def version_from_filename(path: str | Path) -> str:
 
 # A versão vem do nome do ficheiro: estudo do Optuna e JSON de parâmetros ficam alinhados com o train_vN
 VERSION = version_from_filename(__file__)
-BEST_PARAMS_PATH = BASE_DIR / f"best_params_{VERSION}.json"
+BEST_PARAMS_PATH = TRAINING_DIR / "best_params" / f"best_params_{VERSION}.json"
 
 # Estudo próprio por versão: trials feitos com outras features não se misturam com estes
 STORAGE = f"sqlite:///{(REPO_ROOT / 'bts_xgboost_optimization.db').as_posix()}"

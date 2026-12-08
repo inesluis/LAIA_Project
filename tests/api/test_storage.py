@@ -59,6 +59,18 @@ def test_without_volume_nothing_is_saved(client, monkeypatch, tmp_path):
     assert client.post("/classify", json=CLASSIFY).status_code == 200
 
 
+def test_saves_while_another_process_reads(client, tmp_path):
+    client.post("/classify", json=CLASSIFY)
+    # abre como o exportador (só leitura) e fica a meio de uma leitura
+    uri = (tmp_path / "monitoring.db").as_uri() + "?mode=ro"
+    reader = sqlite3.connect(uri, uri=True, isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM predictions").fetchall()
+    client.post("/classify", json=CLASSIFY | {"request_id": "r2"})
+    reader.close()
+    assert query(tmp_path, "SELECT COUNT(*) FROM predictions") == [(4,)]
+
+
 def test_storage_error_does_not_break_the_answer(client, monkeypatch):
     def broken(*args, **kwargs):
         raise sqlite3.OperationalError("disco cheio")

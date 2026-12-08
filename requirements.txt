@@ -7,6 +7,7 @@
 fastapi==0.162.0
 uvicorn==0.54.0
 pydantic==2.14.2
+prometheus-client==0.26.0  # contadores em GET /metrics
 
 # Dados e modelo
 pyarrow==15.0.2
@@ -18,7 +19,7 @@ scikit-learn==1.9.1
 # xgboost-cpu: o mesmo xgboost (faz-se "import xgboost" na mesma), sem as bibliotecas
 # de GPU da NVIDIA. A imagem fica muito mais pequena e as VMs não têm GPU.
 #xgboost-cpu==3.2.0
-xgboost==2.1.4
+xgboost==3.2.0
 
 # Visualização e análise
 matplotlib==3.9.2
