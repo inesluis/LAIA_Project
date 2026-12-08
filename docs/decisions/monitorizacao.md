@@ -7,14 +7,18 @@ O Prometheus e o Grafana correm na **VM1**, ao lado do MLflow.
 | VM | O que corre |
 |---|---|
 | VM1 (`10.6.0.80`) | MLflow e monitorização |
-| VM2 (`10.17.0.196`) | API de produção (e o staging, até passar para a VM3) |
-| VM3 (`10.6.0.65`) | API de staging (a transferir) e estrutura do treino |
+| VM2 (`10.17.0.196`) | API de produção |
+| VM3 (`10.6.0.65`) | API de staging e estrutura do treino |
 
 O enunciado descreve um mínimo de duas VMs, com a monitorização na de deploy. Dispondo de três, optámos por a separar dos ambientes vigiados.
 
 ## Como é instalada
 
 Automaticamente, pelo workflow `.github/workflows/04_monitoring.yml`, no runner `tracking` da VM1: corre quando entram no `main` alterações à monitorização, ou manualmente no separador Actions. A password do Grafana vem do secret `GRAFANA_PASSWORD`.
+
+### Exportador de qualidade e drift
+
+Corre na **VM2** (contentor `api-exporter`, porta 9101), porque lê o `monitoring.db` do volume da API de produção. É arrancado pelo workflow `.github/workflows/02_continuous_deployment.yml` em cada deploy de produção, com a mesma imagem da API (`python -m flight_delay.monitoring.exporter`). De 5 em 5 minutos calcula o macro-F1 (global, por companhia e por origem) e o PSI das entradas; o Prometheus da VM1 vai buscar os valores.
 
 ## Razões
 

@@ -108,6 +108,7 @@ def _migrate(db):
 def _connect():
     path = os.path.join(DATA_DIR, "monitoring.db")
     db = sqlite3.connect(path, timeout=5)
+    db.execute("PRAGMA journal_mode=WAL")
     db.executescript(TABLES)  # cria as tabelas que faltarem (também antes de uma leitura)
     return db
 
