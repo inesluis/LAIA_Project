@@ -29,6 +29,8 @@ def _save(sql, rows):
         return
     try:
         with closing(sqlite3.connect(os.path.join(DATA_DIR, "monitoring.db"), timeout=5)) as db:
+            # WAL: o exportador pode ler enquanto a API grava
+            db.execute("PRAGMA journal_mode=WAL")
             db.executescript(TABLES)
             with db:  # grava tudo ou nada
                 db.executemany(sql, rows)
