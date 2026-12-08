@@ -216,6 +216,26 @@ jobs:
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:$ENVIRONMENT"
           docker push "$IMAGE:$ENVIRONMENT"
 
+      # Calcula o macro-F1 e o drift a partir do volume da API e expõe-nos na porta 9101.
+      # Depois do rollback de propósito: se falhar, a API nova fica a correr.
+      # O volume não pode ser :ro (a BD está em modo WAL). Sem healthcheck: o da imagem é o da API.
+      - name: Arrancar o exportador de qualidade e drift
+        if: inputs.environment == 'production'
+        run: |
+          docker rm -f api-exporter || true
+          docker run -d --name api-exporter --restart unless-stopped --no-healthcheck \
+            -p 9101:9101 -v "$CONTAINER-data:/data" \
+            "$API_IMAGE" python -m flight_delay.monitoring.exporter
+          # Só aparece um valor > 0 depois de a primeira leitura da BD correr bem
+          for _ in $(seq 60); do
+            if curl -fsS http://localhost:9101/metrics | grep '^flights_exporter_last_success_seconds [1-9]'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs --tail 50 api-exporter
+          exit 1
+
       # Apaga imagens que nenhum container usa (a VM2 tem pouco disco).
       # As versões antigas continuam no GHCR.
       - name: Limpar imagens antigas
