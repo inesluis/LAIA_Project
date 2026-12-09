@@ -18,6 +18,7 @@ from types import ModuleType
 
 import mlflow
 import mlflow.sklearn
+import numpy as np
 from dotenv import load_dotenv
 from mlflow.models import infer_signature
 from sklearn.metrics import (
@@ -51,7 +52,8 @@ DEFAULT_DATASET = "dataset_completo.v2.parquet"
 # Parâmetros do best_params que não são do XGBoost
 SMOOTH = "smooth"  # do TargetEncoder (pré-processamento v4 em diante)
 CLASS_WEIGHT_ALPHA = "class_weight_alpha"  # expoente dos pesos por classe (v7)
-NON_XGB_PARAMS = {SMOOTH, CLASS_WEIGHT_ALPHA}
+ON_TIME_THRESHOLD = "on_time_threshold"  # limiar de confiança da classe 0 (v8)
+NON_XGB_PARAMS = {SMOOTH, CLASS_WEIGHT_ALPHA, ON_TIME_THRESHOLD}
 
 
 def version_from_filename(path: str | Path) -> str:
@@ -259,6 +261,41 @@ def class_percentages(y) -> dict:
     return {str(cls): round(float(pct), 2) for cls, pct in percentages.items()}
 
 
+def predict_with_threshold(proba: np.ndarray, threshold: float) -> np.ndarray:
+    """on_time (0) só se P(0) >= limiar; senão a classe de atraso (1 ou 2) mais provável."""
+    return np.where(proba[:, 0] >= threshold, 0, 1 + proba[:, 1:].argmax(axis=1))
+
+
+def log_threshold_metrics(pipeline: Pipeline, X_test, y_test, threshold: float) -> None:
+    """Métricas de teste com a regra do limiar, com o prefixo thr_ (as métricas sem prefixo
+    continuam a ser com argmax, comparáveis com as versões anteriores). O modelo guardado
+    continua a prever por argmax: o limiar aplica-se fora dele (ex.: na API)."""
+    if list(pipeline.classes_) != [0, 1, 2]:
+        raise ValueError(f"Classes inesperadas no modelo: {list(pipeline.classes_)}")
+    y_pred = predict_with_threshold(pipeline.predict_proba(X_test), threshold)
+
+    recall = recall_score(y_test, y_pred, average=None, zero_division=0)
+    precision = precision_score(y_test, y_pred, average=None, zero_division=0)
+    f1 = f1_score(y_test, y_pred, average="macro")
+
+    mlflow.log_metric("thr_accuracy", accuracy_score(y_test, y_pred))
+    mlflow.log_metric("thr_f1_macro", f1)
+    # Fração dos voos de teste em que se prevê "a horas" (a precisão desses é thr_precision_ontime)
+    mlflow.log_metric("thr_coverage_ontime", float(np.mean(y_pred == 0)))
+    for i, name in enumerate(("ontime", "moderate_delay", "severe_delay")):
+        mlflow.log_metric(f"thr_recall_{name}", recall[i])
+        mlflow.log_metric(f"thr_precision_{name}", precision[i])
+    mlflow.log_dict(
+        classification_report(y_test, y_pred, output_dict=True),
+        "classification_report_threshold.json",
+    )
+    mlflow.log_dict(
+        {"confusion_matrix": confusion_matrix(y_test, y_pred).tolist()},
+        "confusion_matrix_threshold.json",
+    )
+    print(f"F1 Macro com limiar {threshold}: {f1:.4f}")
+
+
 def train(
     df,
     pp: ModuleType,
@@ -348,6 +385,11 @@ def train(
             mlflow.log_dict(
                 {"confusion_matrix": cm.tolist()}, "confusion_matrix.json"
             )
+
+            # v8: métricas também com o limiar de confiança da classe 0 (se o JSON o tiver)
+            threshold = best_params.get(ON_TIME_THRESHOLD)
+            if threshold is not None:
+                log_threshold_metrics(pipeline, X_test, y_test, threshold)
 
             sample = X_train.sample(100, random_state=42)
             signature = infer_signature(sample, pipeline.predict(sample))
