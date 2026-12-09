@@ -1,4 +1,5 @@
 import types
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from flight_delay.serving.app import app, state
@@ -190,6 +191,12 @@ MODEL_INT_COLUMNS = [
     "CRSDEPHOUR", "CRSARRMINUTE", "CRSDEPMINUTE",
 ]
 
+def v1_schema():
+    # assinatura do xgboost_v1: a API envia só as colunas que o modelo pede, com estes tipos
+    from mlflow.types import ColSpec, Schema
+    return Schema([ColSpec("long", c) for c in MODEL_INT_COLUMNS]
+                  + [ColSpec("string", "REPORTING_AIRLINE"), ColSpec("double", "MILESPERMINUTE")])
+
 class SpyModel:
     # guarda o que a API lhe entrega
     def predict(self, df):
@@ -198,6 +205,7 @@ class SpyModel:
 
 def features_sent_to_model(client, instances):
     spy = SpyModel()
+    state["schema"] = v1_schema()
     assert post(client, spy, instances).status_code == 200
     return spy.df
 
@@ -205,7 +213,7 @@ def assert_matches_signature(df):
     assert set(df.columns) == set(MODEL_INT_COLUMNS) | {"REPORTING_AIRLINE", "MILESPERMINUTE"}
     assert all(df[c].dtype == "int64" for c in MODEL_INT_COLUMNS)
     assert df["MILESPERMINUTE"].dtype == "float64"
-    assert not df.isnull().any().any()
+    assert not df.drop(columns="MILESPERMINUTE").isnull().any().any()
 
 def test_model_receives_signature_columns_and_values(client):
     df = features_sent_to_model(client, [LEADERBOARD_FLIGHT])
@@ -219,11 +227,11 @@ def test_model_receives_signature_columns_and_values(client):
     assert row["MILESPERMINUTE"] == pytest.approx(1148 / 219)
 
 def test_all_null_flight_keeps_valid_types(client):
-    # lote em que todos os valores vêm vazios: nada de NaN nem de tipos errados
+    # lote em que todos os valores vêm vazios: tipos certos e inteiros sem NaN
     df = features_sent_to_model(client, [{k: None for k in LEADERBOARD_FLIGHT}])
     assert_matches_signature(df)
     assert df.iloc[0]["REPORTING_AIRLINE"] == "UNKNOWN"
-    assert df.iloc[0]["MILESPERMINUTE"] == 0.0
+    assert pd.isna(df.iloc[0]["MILESPERMINUTE"])  # sem tempo de voo: valor em falta
 
 @pytest.mark.parametrize("elapsed", [None, 0, -5])
 def test_bad_elapsed_time_keeps_every_flight_in_order(client, elapsed):
@@ -234,7 +242,7 @@ def test_bad_elapsed_time_keeps_every_flight_in_order(client, elapsed):
     ]
     df = features_sent_to_model(client, flights)
     assert list(df["DISTANCE"]) == [100, 200, 300]
-    assert df["MILESPERMINUTE"].iloc[1] == 0.0
+    assert pd.isna(df["MILESPERMINUTE"].iloc[1])
 
 # ---------- /labels ----------
 

@@ -1,16 +1,15 @@
-"""Rascunho app_alterado.py: o modelo recebe as colunas da sua assinatura (v1, v6, v7)."""
+"""O modelo recebe as colunas da sua assinatura (v1, v6, v7)."""
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from mlflow.types import ColSpec, Schema
 
-# O app_alterado usa o features/history.py, que precisa do airportsdata (não está no
-# requirements da API que o CI instala): sem ele estes testes são ignorados.
+# Sem o airportsdata (usado pelo features/history.py) estes testes são ignorados.
 pytest.importorskip("airportsdata")
 
 from flight_delay.features.history import HISTORY_FEATURES  # noqa: E402
-from flight_delay.serving import app_alterado  # noqa: E402
+from flight_delay.serving import app  # noqa: E402
 
 LEADERBOARD_FLIGHT = {
     "FL_DATE": "2024-01-08", "YEAR": 2024, "QUARTER": 1, "MONTH": 1,
@@ -51,14 +50,14 @@ class SpyModel:
 
 @pytest.fixture
 def client():
-    with TestClient(app_alterado.app) as c:
+    with TestClient(app.app) as c:
         yield c
 
 
 def classify(client, columns, flights):
     spy = SpyModel()
-    app_alterado.state["model"] = spy
-    app_alterado.state["schema"] = schema(columns) if columns is not None else None
+    app.state["model"] = spy
+    app.state["schema"] = schema(columns) if columns is not None else None
     r = client.post("/classify", json={"request_id": "r1", "mode": "live", "instances": flights})
     return r, spy
 
@@ -66,7 +65,7 @@ def classify(client, columns, flights):
 def test_v1_gets_its_columns_without_reading_history(client, monkeypatch):
     def no_history(*args, **kwargs):
         raise AssertionError("a v1 não tem histórico: a BD não devia ser lida")
-    monkeypatch.setattr(app_alterado, "load_history", no_history)
+    monkeypatch.setattr(app, "load_history", no_history)
     r, spy = classify(client, V1, [LEADERBOARD_FLIGHT])
     assert r.status_code == 200
     assert list(spy.df.columns) == [name for name, _ in V1]
@@ -84,6 +83,19 @@ def test_v7_gets_history_and_cyclic(client):
     assert spy.df[HISTORY_FEATURES].isna().all().all()     # BD vazia: histórico em falta
     assert spy.df["MONTH_SIN"].iloc[0] == pytest.approx(0.0, abs=1e-6)   # janeiro
     assert spy.df["ORIGIN"].iloc[0] == "LGA"
+
+
+def test_sandbox_does_not_read_history(client, monkeypatch):
+    def no_history(*args, **kwargs):
+        raise AssertionError("a sandbox não calcula histórico: a BD não devia ser lida")
+    monkeypatch.setattr(app, "load_history", no_history)
+    errors = app.metrics.STORAGE_ERRORS._value.get()
+    app.state["model"], app.state["schema"] = SpyModel(), schema(V7)
+    r = client.post("/classify", json={"mode": "sandbox", "instances": [LEADERBOARD_FLIGHT]})
+    assert r.status_code == 200
+    assert app.state["model"].df[HISTORY_FEATURES].isna().all().all()
+    # um erro na leitura seria apanhado pela API: confirma que nem sequer houve tentativa
+    assert app.metrics.STORAGE_ERRORS._value.get() == errors
 
 
 def test_v6_gets_interactions(client):

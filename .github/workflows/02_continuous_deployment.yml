@@ -44,7 +44,7 @@ jobs:
 
     env:
       ENVIRONMENT: ${{ inputs.environment }}
-      MODEL_URI: ${{ vars.MODEL_URI }}                       # vazio -> a API usa o modelo dummy
+      MODEL_URI: ${{ vars.MODEL_URI }}
       MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
 
     # Não é preciso checkout do código: tudo o que é preciso está na imagem.
@@ -107,25 +107,21 @@ jobs:
             echo "API_IMAGE=$IMAGE:$GITHUB_SHA" >> "$GITHUB_ENV"
           fi
 
-      - name: Selecionar e testar candidatas de V1 a V7 sem parar a API
+      - name: Selecionar e testar candidatas do MLflow sem parar a API
         id: selection
         if: inputs.environment == 'staging'
         env:
           REFRESH: ${{ inputs.refresh_only }}
         run: |
-          if [[ -z "$MODEL_URI$PREVIOUS_MODEL_URI" ]]; then
-            if [[ "$REFRESH" == true ]]; then
-              echo "::error::Configura a referência inicial em staging.MODEL_URI."
-              exit 1
-            fi
-            echo "::warning::Staging sem referência. A API vai usar o dummy."
+          if [[ "$REFRESH" != true && -z "$MLFLOW_TRACKING_URI$MODEL_URI$PREVIOUS_MODEL_URI" ]]; then
+            echo "::warning::Staging sem MLflow configurado. A API vai usar o dummy."
             exit 0
           fi
           : "${MLFLOW_TRACKING_URI:?Define o MLflow da VM1 no ambiente staging}"
           ranking=$(docker run --rm -e MLFLOW_TRACKING_URI -e MODEL_URI -e PREVIOUS_MODEL_URI \
             "$API_IMAGE" python -m flight_delay.staging rank)
           while IFS= read -r uri; do
-            [[ "$uri" =~ ^models:/xgboost_v[1-7]/[1-9][0-9]*$ ]] || exit 1
+            [[ "$uri" =~ ^models:/[^/@?#%[:cntrl:]]+/[1-9][0-9]*$ ]] || exit 1
             if [[ "$REFRESH" == true && "$uri" == "$PREVIOUS_MODEL_URI" ]]; then
               echo "Sem melhoria compatível. Mantém-se $uri." >> "$GITHUB_STEP_SUMMARY"
               echo "unchanged=true" >> "$GITHUB_OUTPUT"

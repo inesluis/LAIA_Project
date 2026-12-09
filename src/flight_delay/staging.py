@@ -4,71 +4,54 @@ import asyncio
 import os
 import re
 import sys
+from math import fsum
 
-NAMES = tuple(f"xgboost_v{i}" for i in range(1, 8))
-URI = re.compile(r"models:/(xgboost_v[1-7])/([1-9][0-9]*)")
-FILES = {"dataset_completo.v1.parquet", "dataset_completo.v2.parquet"}
+# O workflow troca um URI numérico por linha. Não aceitar aliases nem separadores de URI no nome.
+URI = re.compile(r'models:/([^/@?#%"\\\x00-\x1f\x7f]+)/([1-9][0-9]*)')
+METRICS = ("f1_macro", "recall_severe_delay", "precision_ontime")
 
 
 def scores(client, version):
+    """Lê só metadados e métricas. A compatibilidade é verificada no probe."""
     if version.status != "READY" or not version.run_id:
         return None
-    run = client.get_run(version.run_id)
+    try:
+        run = client.get_run(version.run_id)
+    except Exception as error:
+        # Uma run apagada não deve impedir a seleção. Propagar erros de rede ou acesso.
+        if getattr(error, "error_code", None) != "RESOURCE_DOES_NOT_EXIST":
+            raise
+        return None
     if run.info.status != "FINISHED" or run.info.lifecycle_stage != "active":
         return None
-    p, m = run.data.params, run.data.metrics
-    dataset = p.get("dataset_version"), p.get("test_rows")
-    values = m.get("f1_macro"), m.get("recall_severe_delay")
-    if not all(dataset) or any(x is None or not 0 <= x <= 1 for x in values):
+    metrics = run.data.metrics
+    values = tuple(metrics.get(key) for key in METRICS)
+    if any(x is None or not 0 <= x <= 1 for x in values):
         return None
-    return dataset, values
-
-
-def class_counts(run_id):
-    """Totais reais por classe, independentemente das previsões."""
-    from mlflow.artifacts import load_dict
-
-    matrix = load_dict(f"runs:/{run_id}/confusion_matrix.json")["confusion_matrix"]
-    if len(matrix) != 3 or any(len(row) != 3 for row in matrix):
-        raise ValueError("Esperava uma matriz de confusão 3x3.")
-    return tuple(sum(row) for row in matrix)
-
-
-def comparable(ref, other, version, candidate, counts):
-    if ref == other:
-        return True
-    # Os dois Parquets do projeto podem diferir nos atributos. Comparar os
-    # totais de teste por classe é uma salvaguarda, não uma prova de identidade.
-    if ref[1] != other[1] or {ref[0], other[0]} != FILES:
-        return False
-    try:
-        for run_id in (version.run_id, candidate.run_id):
-            if run_id not in counts:
-                counts[run_id] = class_counts(run_id)
-        totals = counts[version.run_id]
-        return totals == counts[candidate.run_id] and sum(totals) == int(ref[1])
-    except Exception as error:
-        print(f"Não foi possível comparar as avaliações: {error}", file=sys.stderr)
-        return False
+    return values
 
 
 def registry(client):
     """Cada nome tem a sua própria numeração. Não comparar números entre variantes."""
     versions, aliases = {}, []
-    for name in NAMES:
-        token = None
-        while True:
-            page = client.search_model_versions(f"name = '{name}'", page_token=token)
-            if page and not token:
-                number = client.get_registered_model(name).aliases.get("staging")
-                if number:
-                    aliases.append(f"models:/{name}/{number}")
-            for version in page:
-                uri = f"models:/{name}/{version.version}"
-                versions[uri] = version
-            token = page.token
-            if not token:
-                break
+    token = None
+    while True:
+        # Sem filtro de nome, cada página pode conter versões de vários modelos.
+        page = client.search_model_versions(page_token=token)
+        for version in page:
+            uri = f"models:/{version.name}/{version.version}"
+            if not URI.fullmatch(uri):
+                print(f"URI de modelo ignorado: {uri!r}", file=sys.stderr)
+                continue
+            versions[uri] = version
+        token = page.token
+        if not token:
+            break
+
+    for name in sorted({v.name for v in versions.values()}):
+        number = client.get_registered_model(name).aliases.get("staging")
+        if number:
+            aliases.append(f"models:/{name}/{number}")
     return versions, aliases
 
 
@@ -79,31 +62,23 @@ def rank(client, initial, live=""):
     current = live or (aliases[0] if aliases else initial)
     if live and aliases and live != aliases[0]:
         raise ValueError("O alias staging difere do modelo servido na VM3. Verifica /metrics.")
-    if current not in versions:
-        raise ValueError("Define MODEL_URI com uma referência numérica existente, por exemplo models:/xgboost_v1/1.")
-    baseline = scores(client, versions[current])
-    if not baseline:
-        raise ValueError(f"Referência inválida: {current}")
-    dataset, reference = baseline
-    best = []
-    counts = {}
+    ranked = []
     for uri, version in versions.items():
-        if uri == current:
+        values = scores(client, version)
+        if values is None:
+            print(f"{uri}: versão, run ou métricas inválidas ou em falta.", file=sys.stderr)
             continue
-        result = scores(client, version)
-        if not result:
-            continue
-        other, metrics = result
-        if metrics == reference or any(a < b for a, b in zip(metrics, reference)):
-            continue
-        if comparable(dataset, other, versions[current], version, counts):
-            best.append((metrics, uri))
-    # Em empate, nome e versão numérica garantem ordem estável entre páginas.
-    best.sort(key=lambda item: (-item[0][0], -item[0][1], item[1].rsplit("/", 1)[0],
-                                int(item[1].rsplit("/", 1)[1])))
-    for metrics, uri in best:
-        print(f"{uri}: F1 e recall {metrics} vs {current} {reference}", file=sys.stderr)
-    return [uri for _, uri in best] + [current]
+        f1, recall, precision = values
+        score = fsum((0.50 * precision, 0.25 * f1, 0.25 * recall))
+        print(f"{uri}: {dict(zip(METRICS, values))} pontuação={score}", file=sys.stderr)
+        ranked.append((score, uri))
+
+    if not ranked:
+        raise ValueError(f"Nenhuma versão elegível com as três métricas: {METRICS}.")
+
+    # Em empate preferir o atual. Manter as restantes como alternativas para o probe.
+    ranked.sort(key=lambda item: (-item[0], item[1] != current, item[1]))
+    return [uri for _, uri in ranked]
 
 
 async def probe():
@@ -128,7 +103,9 @@ def confirm(client, uri):
     if not match:
         raise ValueError("Só é possível confirmar um URI numérico da equipa.")
     name, number = match.groups()
-    _, aliases = registry(client)
+    versions, aliases = registry(client)
+    if uri not in versions or len(aliases) > 1:
+        raise ValueError("Confirma a versão e os aliases de staging no MLflow.")
     client.set_registered_model_alias(name, "staging", number)
     for old in aliases:
         old_name = old.split("/")[1]
@@ -140,7 +117,7 @@ if __name__ == "__main__":
     from mlflow import MlflowClient
 
     client = MlflowClient(tracking_uri=os.environ["MLFLOW_TRACKING_URI"])
-    uri = os.environ["MODEL_URI"]
+    uri = os.getenv("MODEL_URI", "")
     if sys.argv[1] == "rank":
         print(*rank(client, uri, os.getenv("PREVIOUS_MODEL_URI")), sep="\n")
     elif sys.argv[1] == "probe" and URI.fullmatch(uri):
