@@ -18,8 +18,23 @@ def psi(reference, current, bins=10):
         return float("nan")
     ref_share = np.histogram(np.clip(reference, edges[0], edges[-1]), edges)[0] / len(reference)
     cur_share = np.histogram(np.clip(current, edges[0], edges[-1]), edges)[0] / len(current)
+    return _psi_from_shares(ref_share, cur_share)
+
+
+def _psi_from_shares(ref_share, cur_share):
     ref_share, cur_share = np.clip(ref_share, EPS, None), np.clip(cur_share, EPS, None)
     return float(np.sum((cur_share - ref_share) * np.log(cur_share / ref_share)))
+
+
+def psi_categories(reference, current, rare=0.005):
+    # PSI de uma variável de texto (companhia, origem) a partir das contagens por valor (pandas Series).
+    # Valores com menos de `rare` dos voos nas duas janelas juntam-se em «outros» (ruído);
+    # um valor novo com peso aparece sozinho e faz o PSI subir.
+    if reference.sum() == 0 or current.sum() == 0:
+        return float("nan")
+    ref, cur = (reference / reference.sum()).align(current / current.sum(), fill_value=0.0)
+    small = (ref < rare) & (cur < rare)
+    return _psi_from_shares(np.append(ref[~small], ref[small].sum()), np.append(cur[~small], cur[small].sum()))
  
 def psi_level(value):
     # Leitura habitual do PSI: <0,1 estável; 0,1-0,25 moderado; >0,25 grande 

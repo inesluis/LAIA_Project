@@ -3,61 +3,493 @@
   "title": "Atrasos de voos - API",
   "schemaVersion": 39,
   "refresh": "30s",
-  "time": { "from": "now-6h", "to": "now" },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "panels": [
     {
-      "id": 1, "type": "stat", "title": "API a responder (1 = sim)",
-      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
-      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] } }, "overrides": [] },
-      "targets": [{ "refId": "A", "expr": "up{job=\"flight-api\"}", "legendFormat": "{{env}}" }]
-    },
-    {
-      "id": 2, "type": "stat", "title": "Modelo carregado",
-      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
-      "options": { "textMode": "name" },
-      "targets": [{ "refId": "A", "expr": "model_info", "legendFormat": "{{env}}: {{model_uri}}" }]
-    },
-    {
-      "id": 3, "type": "table", "title": "Alertas ativos",
-      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
-      "targets": [{ "refId": "A", "expr": "ALERTS{alertstate=\"firing\"}", "instant": true, "format": "table" }]
-    },
-    {
-      "id": 4, "type": "timeseries", "title": "Pedidos na última hora, por código",
-      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
-      "targets": [{ "refId": "A", "expr": "sum by (env, endpoint, status) (increase(api_requests_total[1h]))", "legendFormat": "{{env}} {{endpoint}} {{status}}" }]
-    },
-    {
-      "id": 5, "type": "timeseries", "title": "Tempo de resposta (p95, última hora)",
-      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
-      "targets": [{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (env, endpoint, le) (rate(api_request_seconds_bucket[1h])))", "legendFormat": "{{env}} {{endpoint}}" }]
-    },
-    {
-      "id": 6, "type": "timeseries", "title": "Classes previstas (fração, última hora)",
-      "gridPos": { "x": 0, "y": 14, "w": 12, "h": 8 },
-      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
-      "targets": [{ "refId": "A", "expr": "flights:predicted_share1h", "legendFormat": "{{env}} {{mode}} {{prediction}}" }]
-    },
-    {
-      "id": 7, "type": "timeseries", "title": "Classes reais recebidas (fração, última hora)",
-      "gridPos": { "x": 12, "y": 14, "w": 12, "h": 8 },
-      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
-      "targets": [{ "refId": "A", "expr": "flights:labelled_share1h", "legendFormat": "{{env}} {{mode}} {{label}}" }]
-    },
-    {
-      "id": 8, "type": "timeseries", "title": "Entropia das previsões (0 = sempre a mesma classe)",
-      "gridPos": { "x": 0, "y": 22, "w": 12, "h": 8 },
-      "fieldConfig": { "defaults": { "min": 0, "max": 1.6 }, "overrides": [] },
-      "targets": [{ "refId": "A", "expr": "flights:entropy1h", "legendFormat": "{{env}} {{mode}}" }]
-    },
-    {
-      "id": 9, "type": "timeseries", "title": "Voos previstos na última hora / falhas a guardar",
-      "gridPos": { "x": 12, "y": 22, "w": 12, "h": 8 },
+      "id": 10,
+      "type": "stat",
+      "title": "Classe mais prevista, só live, últimas 3 h (vermelho: 99 % ou mais, o modelo quase não varia)",
+      "gridPos": {
+        "x": 11,
+        "y": 0,
+        "w": 5,
+        "h": 6
+      },
       "targets": [
-        { "refId": "A", "expr": "sum by (env, mode) (increase(flights_predicted_total[1h]))", "legendFormat": "voos {{env}} {{mode}}" },
-        { "refId": "B", "expr": "sum by (env) (increase(storage_errors_total[1h]))", "legendFormat": "falhas {{env}}" }
+        {
+          "refId": "A",
+          "expr": "label_replace(label_replace(label_replace(topk(1, sum by (env, prediction) (increase(flights_predicted_total{mode=\"live\"}[3h])) / ignoring (prediction) group_left sum by (env) (increase(flights_predicted_total{mode=\"live\"}[3h]))), \"prediction\", \"Pontual\", \"prediction\", \"on_time\"), \"prediction\", \"Atraso moderado\", \"prediction\", \"moderate_delay\"), \"prediction\", \"Atraso grave\", \"prediction\", \"severe_delay\")",
+          "legendFormat": "{{prediction}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.99
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "value_and_name",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API a responder",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"flight-api\"}",
+          "legendFormat": "{{env}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Não"
+                },
+                "1": {
+                  "text": "Sim"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Modelo carregado",
+      "gridPos": {
+        "x": 5,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "model_info",
+          "legendFormat": "{{env}}: {{model_uri}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "name",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Alertas ativos",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertstate=\"firing\"}",
+          "legendFormat": "",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "alertstate": true,
+              "instance": true,
+              "job": true,
+              "env": true,
+              "Value": true
+            },
+            "renameByName": {
+              "alertname": "Alerta",
+              "classe": "Classe",
+              "feature": "Campo",
+              "group": "Grupo",
+              "scope": "Tipo"
+            }
+          }
+        }
       ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Pedidos na última hora, por código",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (env, endpoint, status) (increase(api_requests_total[1h])) > 0",
+          "legendFormat": "{{env}} {{endpoint}} {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Tempo de resposta p95 (laranja: alerta aos 20 s; vermelho: limite de 30 s)",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (env, endpoint, le) (rate(api_request_seconds_bucket[1h])))",
+          "legendFormat": "{{env}} {{endpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 32
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 30
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Classes previstas, só live (fração, última hora)",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "flights:predicted_share1h{mode=\"live\", prediction=\"on_time\"}",
+          "legendFormat": "{{env}} · Pontual"
+        },
+        {
+          "refId": "B",
+          "expr": "flights:predicted_share1h{mode=\"live\", prediction=\"moderate_delay\"}",
+          "legendFormat": "{{env}} · Atraso moderado"
+        },
+        {
+          "refId": "C",
+          "expr": "flights:predicted_share1h{mode=\"live\", prediction=\"severe_delay\"}",
+          "legendFormat": "{{env}} · Atraso grave"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Classes reais recebidas, só live (fração, última hora)",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "flights:labelled_share1h{mode=\"live\", label=\"on_time\"}",
+          "legendFormat": "{{env}} · Pontual"
+        },
+        {
+          "refId": "B",
+          "expr": "flights:labelled_share1h{mode=\"live\", label=\"moderate_delay\"}",
+          "legendFormat": "{{env}} · Atraso moderado"
+        },
+        {
+          "refId": "C",
+          "expr": "flights:labelled_share1h{mode=\"live\", label=\"severe_delay\"}",
+          "legendFormat": "{{env}} · Atraso grave"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Entropia das previsões live (linha: alerta abaixo de 0,1)",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "flights:entropy1h{mode=\"live\"}",
+          "legendFormat": "{{env}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1.6,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Voos previstos na última hora e falhas a guardar",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (env, mode) (increase(flights_predicted_total{mode=~\"live|sandbox\"}[1h])) > 0",
+          "legendFormat": "voos {{env}} · {{mode}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (env) (increase(storage_errors_total[1h]))",
+          "legendFormat": "falhas {{env}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
     }
   ]
 }
