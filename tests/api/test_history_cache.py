@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 # Sem o airportsdata (usado pelo features/history.py) estes testes são ignorados.
 pytest.importorskip("airportsdata")
 
-from flight_delay.features.history import compute_history, history_queries  # noqa: E402
+from flight_delay.features.history import HISTORY_FEATURES, compute_history, history_queries  # noqa: E402
 from flight_delay.serving import app as app_module  # noqa: E402
 from flight_delay.serving import history_cache, storage  # noqa: E402
 from flight_delay.serving.app import app, state  # noqa: E402
@@ -55,9 +55,35 @@ def test_cache_gives_the_same_features_as_reading_the_database(client):
     queries = history_queries(request_df(NEXT_DAY, FLIGHT))
     start = cache._ready[0]
     expected = compute_history(queries, storage.load_history("live", start))
-    got = cache.features(queries)
+    got = cache.features_for("live", "2025-05-09", queries)
     assert got.notna().to_numpy().any()          # o teste só vale se houver valores
     pd.testing.assert_frame_equal(got, expected)
+
+
+def test_cached_rows_are_compact(client):
+    # só as colunas usadas, textos repetidos como category e a partida em UTC já calculada
+    with_history(client)
+    rows = state["history"]._rows
+    assert list(rows.columns) == history_cache._KEEP
+    assert all(rows[c].dtype == "category" for c in history_cache._CATEGORIES)
+    assert rows["dep_utc"].notna().all()
+
+
+def test_add_failing_during_a_request_does_not_break_it(client, monkeypatch):
+    # Corrida: um add() falha (e põe o _ready a None) depois de o pedido ver a cache
+    # pronta. O pedido usa o histórico que já tinha lido: responde 200, com histórico.
+    with_history(client)
+    real = history_cache.features_from_prepared
+
+    def add_fails_meanwhile(queries, prepared):
+        state["history"]._ready = None
+        return real(queries, prepared)
+    monkeypatch.setattr(history_cache, "features_from_prepared", add_fails_meanwhile)
+    spy = SpyModel()
+    monkeypatch.setitem(state, "model", spy)
+    r = client.post("/classify", json={"request_id": "r5", "mode": "live", "instances": [NEXT_DAY]})
+    assert r.status_code == 200
+    assert spy.df[HISTORY_FEATURES].notna().to_numpy().any()
 
 
 def test_classify_does_not_read_the_database_when_the_cache_covers(client, monkeypatch):
@@ -70,13 +96,40 @@ def test_classify_does_not_read_the_database_when_the_cache_covers(client, monke
     assert r.status_code == 200
 
 
-def test_older_request_reads_the_database(client, monkeypatch):
-    with_history(client)
+class SpyModel:
+    # guarda o que a API lhe entrega
+    def predict(self, df):
+        self.df = df
+        return [0] * len(df)
+
+
+def classify_without_history(client, monkeypatch, flight):
+    # /classify live a contar as leituras da BD e a guardar as features que o modelo recebe
     calls = []
     monkeypatch.setattr(app_module, "load_history", lambda *a: calls.append(a) or storage.load_history(*a))
+    spy = SpyModel()
+    monkeypatch.setitem(state, "model", spy)
+    r = client.post("/classify", json={"request_id": "r3", "mode": "live", "instances": [flight]})
+    return r, calls, spy
+
+
+def test_older_request_goes_without_history(client, monkeypatch):
+    # ler a BD levaria segundos (limite de 0,5 s): segue sem histórico
+    with_history(client)
     old = {**FLIGHT, "FL_DATE": "2025-04-01"}       # antes da janela da cache
-    assert client.post("/classify", json={"request_id": "r3", "mode": "live", "instances": [old]}).status_code == 200
-    assert len(calls) == 1
+    r, calls, spy = classify_without_history(client, monkeypatch, old)
+    assert r.status_code == 200
+    assert calls == []
+    assert spy.df[HISTORY_FEATURES].isna().all().all()
+
+
+def test_while_loading_classify_goes_without_history(client, monkeypatch):
+    with_history(client)
+    monkeypatch.setattr(state["history"], "_ready", None)   # como antes de o carregamento acabar
+    r, calls, spy = classify_without_history(client, monkeypatch, NEXT_DAY)
+    assert r.status_code == 200
+    assert calls == []
+    assert spy.df[HISTORY_FEATURES].isna().all().all()
 
 
 def test_repeated_labels_do_not_duplicate_flights(client):

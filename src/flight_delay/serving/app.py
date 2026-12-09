@@ -5,6 +5,7 @@
 # modelo as pedir, as de histórico (features/history.py + BD).
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 import pandas as pd
@@ -15,7 +16,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 # em tests/unit/test_history.py).
 from flight_delay.features.history import HISTORY_FEATURES, compute_history, history_queries
 
-from . import metrics
+from . import metrics, storage
 from .config import MODEL_URI
 from .history_cache import HistoryCache
 from .features import build_features, select_for_model, to_model_types
@@ -51,9 +52,10 @@ async def lifespan(app: FastAPI):
         logger.exception("erro a preparar a BD no arranque")
     # histórico do live em memória (só se o modelo usar features de histórico), carregado
     # numa thread para não atrasar o arranque. Enquanto carrega, ou se falhar, o /classify
-    # lê a BD como antes; depois de uma falha, o próximo /labels tenta outra vez.
+    # live segue sem histórico; depois de uma falha, o próximo /labels tenta outra vez.
+    # Sem volume (testes, CI) não há histórico para guardar: o /classify segue o caminho antigo.
     state["history"] = None
-    if needs_history(state["schema"]):
+    if needs_history(state["schema"]) and os.path.isdir(storage.DATA_DIR):
         state["history"] = HistoryCache("live", HISTORY_DAYS)
         state["history"].start_loading()
     metrics.MODEL_INFO.labels(MODEL_URI or "dummy").set(1)
@@ -102,8 +104,16 @@ def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
     # desde HISTORY_DAYS antes do voo mais antigo do pedido (datas dos voos, não o relógio)
     since = (pd.to_datetime(df["FL_DATE"]).min() - pd.Timedelta(days=HISTORY_DAYS)).date()
     cache = state.get("history")
-    if cache is not None and cache.covers(mode, since):
-        return cache.features(queries)   # sem ler a BD
+    if cache is not None and mode == cache.mode:
+        features = cache.features_for(mode, since, queries)
+        if features is not None:
+            return features                  # sem ler a BD
+        # Cache a carregar (arranque), desligada (erro da BD) ou pedido mais antigo do que a
+        # janela: ler a BD leva segundos e o leaderboard só espera 0,5 s. Segue sem histórico
+        # (features a NaN, que o XGBoost trata como valor em falta).
+        logger.warning("histórico em memória indisponível (mode=%s, desde %s): features de histórico a NaN",
+                       mode, since)
+        return compute_history(queries, None)
     try:
         landed = load_history(mode, since)
     except Exception:

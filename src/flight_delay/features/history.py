@@ -92,10 +92,26 @@ def compute_history(queries: pd.DataFrame, landed: Optional[pd.DataFrame]) -> pd
 
 
 def prepare_stored(landed: Optional[pd.DataFrame]) -> Optional["PreparedHistory"]:
-    """Voos do storage.load_history -> PreparedHistory (None se não houver voos)."""
+    """
+    Voos do storage.load_history -> PreparedHistory (None se não houver voos).
+    Se trouxerem a coluna dep_utc (de stored_dep_utc), a conversão de fusos não se repete.
+    """
     if landed is None or landed.empty:
         return None
-    return prepare_landed(landed.rename(columns=_STORAGE_TO_LANDED))
+    dep_utc = landed['dep_utc'].to_numpy(dtype='float64') if 'dep_utc' in landed.columns else None
+    return prepare_landed(landed.rename(columns=_STORAGE_TO_LANDED), dep_utc=dep_utc)
+
+
+def stored_dep_utc(landed: pd.DataFrame) -> np.ndarray:
+    """
+    Partida prevista em UTC (minutos desde 2000-01-01) dos voos do storage.load_history.
+    A cache da serving calcula-a uma vez por voo, quando ele entra, e guarda-a em dep_utc:
+    é a parte mais cara da preparação (fusos horários).
+    """
+    if landed.empty:
+        return np.empty(0, dtype='float64')
+    renamed = landed.rename(columns=_STORAGE_TO_LANDED)
+    return _sched_dep_utc(_dates(renamed), renamed['CRSDEPTIME'], renamed['ORIGIN'])
 
 
 # ---------------------------------------------------------------------
@@ -133,13 +149,18 @@ def history_features(queries: pd.DataFrame, landed: pd.DataFrame) -> pd.DataFram
     return features_from_prepared(queries, prepare_landed(landed))
 
 
-def prepare_landed(landed: pd.DataFrame) -> Optional[PreparedHistory]:
-    """Voos aterrados (LANDED_COLUMNS) -> PreparedHistory. Vazio -> None."""
+def prepare_landed(landed: pd.DataFrame, dep_utc: Optional[np.ndarray] = None) -> Optional[PreparedHistory]:
+    """
+    Voos aterrados (LANDED_COLUMNS) -> PreparedHistory. Vazio -> None.
+    dep_utc: partida prevista em UTC já calculada (mesma ordem de landed); sem ela, calcula-se.
+    """
     if landed.empty:
         return None
 
     l_dates = _dates(landed)
-    l_dep = _sched_dep_utc(l_dates, landed['CRSDEPTIME'], landed['ORIGIN'])
+    if dep_utc is None:
+        dep_utc = _sched_dep_utc(l_dates, landed['CRSDEPTIME'], landed['ORIGIN'])
+    l_dep = dep_utc
     delay = landed['ARRDELAY'].to_numpy(dtype='float32')
     target = pd.to_numeric(landed['TARGET']).to_numpy(dtype='float64')
     # chegada real = partida prevista + tempo de voo previsto + atraso à chegada
