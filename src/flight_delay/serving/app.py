@@ -8,7 +8,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 # Histórico calculado com as mesmas regras do treino (testado contra o preprocessing_v7
@@ -17,6 +17,7 @@ from flight_delay.features.history import HISTORY_FEATURES, compute_history, his
 
 from . import metrics
 from .config import MODEL_URI
+from .history_cache import HistoryCache
 from .features import build_features, select_for_model, to_model_types
 from .model_loader import load_model
 from .schemas import ClassifyRequest, ClassifyResponse, LabelsRequest
@@ -48,8 +49,17 @@ async def lifespan(app: FastAPI):
         init_db()
     except Exception:
         logger.exception("erro a preparar a BD no arranque")
+    # histórico do live em memória (só se o modelo usar features de histórico), carregado
+    # numa thread para não atrasar o arranque. Enquanto carrega, ou se falhar, o /classify
+    # lê a BD como antes; depois de uma falha, o próximo /labels tenta outra vez.
+    state["history"] = None
+    if needs_history(state["schema"]):
+        state["history"] = HistoryCache("live", HISTORY_DAYS)
+        state["history"].start_loading()
     metrics.MODEL_INFO.labels(MODEL_URI or "dummy").set(1)
     yield
+    if state.get("history") is not None:
+        state["history"].wait_loaded(timeout=30)   # não deixar a thread a meio ao desligar
     state.clear()
 
 app = FastAPI(title="Flight Delay Severity API", lifespan=lifespan)
@@ -89,9 +99,12 @@ def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
         # Não conta para o ranking e a BD tem a mesma amostra repetida milhares de vezes:
         # lê-la toda levava 48 s (o limite do leaderboard é 30 s). Continua a ser guardada.
         return compute_history(queries, None)
+    # desde HISTORY_DAYS antes do voo mais antigo do pedido (datas dos voos, não o relógio)
+    since = (pd.to_datetime(df["FL_DATE"]).min() - pd.Timedelta(days=HISTORY_DAYS)).date()
+    cache = state.get("history")
+    if cache is not None and cache.covers(mode, since):
+        return cache.features(queries)   # sem ler a BD
     try:
-        # desde HISTORY_DAYS antes do voo mais antigo do pedido (datas dos voos, não o relógio)
-        since = (pd.to_datetime(df["FL_DATE"]).min() - pd.Timedelta(days=HISTORY_DAYS)).date()
         landed = load_history(mode, since)
     except Exception:
         # A BD falhar não pode impedir a previsão: segue com o histórico vazio
@@ -109,7 +122,7 @@ def needs_history(schema) -> bool:
 
 
 @app.post("/classify", response_model=ClassifyResponse)
-def classify(req: ClassifyRequest):
+def classify(req: ClassifyRequest, background: BackgroundTasks):
     logger.info("classify request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.instances))
 
     # devolve lista vazia (um rótulo por registo = zero rótulos).
@@ -138,7 +151,11 @@ def classify(req: ClassifyRequest):
     if len(preds) != len(req.instances) or not set(preds) <= VALID_LABELS:
         raise HTTPException(status_code=500, detail="Saída do modelo inválida.")
 
-    save_predictions(req.request_id, req.mode, [r.model_dump(mode="json") for r in req.instances], preds)
+    # Grava depois de enviar a resposta: a gravação não conta para a latência do cliente.
+    # O save_predictions apanha os próprios erros (storage_errors_total), por isso uma falha
+    # aqui nunca chega ao cliente. Os dados passam já prontos: o req não é usado depois.
+    flights = [r.model_dump(mode="json") for r in req.instances]
+    background.add_task(save_predictions, req.request_id, req.mode, flights, preds)
     metrics.count_classes(metrics.PREDICTIONS, req.mode, preds)
     # TODO (metrics.py): contar os voos previstos sem histórico (arranque a frio,
     # grupos com poucos pedidos), para ver no Grafana quanto diferem do treino.
@@ -146,11 +163,14 @@ def classify(req: ClassifyRequest):
     return ClassifyResponse(classifications=preds)
 
 @app.post("/labels")
-def labels(req: LabelsRequest):
+def labels(req: LabelsRequest, background: BackgroundTasks):
     # Guardar (por request_id, separando sandbox de live) é preciso para a monitorização.
     logger.info("labels request_id=%s mode=%s voos=%d", req.request_id, req.mode, len(req.labels))
     # Grava o rótulo em labels e o resultado em outcomes. A partir daqui o voo conta para o
     # histórico dos pedidos seguintes (load_history junta flights + outcomes + labels).
     save_labels(req.request_id, req.mode, req.labels, req.outcomes)
     metrics.count_classes(metrics.LABELS, req.mode, req.labels)
+    # Os voos deste pedido entram no histórico em memória depois de responder.
+    if state.get("history") is not None:
+        background.add_task(state["history"].add, req.mode, req.request_id)
     return {"status": "received"}

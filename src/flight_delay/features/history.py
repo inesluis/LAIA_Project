@@ -17,6 +17,7 @@ Nunca apaga nem reordena consultas: o resultado tem o índice das consultas. Con
 histórico (grupo sem voos aterrados, chave ou fuso em falta) ficam a NaN.
 """
 
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import List, Optional
 
@@ -87,27 +88,58 @@ def compute_history(queries: pd.DataFrame, landed: Optional[pd.DataFrame]) -> pd
     Features de histórico das consultas (de history_queries) com os voos devolvidos pelo
     storage.load_history. landed None ou vazio (BD em falha, arranque a frio) -> tudo NaN.
     """
+    return features_from_prepared(queries, prepare_stored(landed))
+
+
+def prepare_stored(landed: Optional[pd.DataFrame]) -> Optional["PreparedHistory"]:
+    """Voos do storage.load_history -> PreparedHistory (None se não houver voos)."""
     if landed is None or landed.empty:
-        return _all_nan(queries.index)
-    return history_features(queries, landed.rename(columns=_STORAGE_TO_LANDED))
+        return None
+    return prepare_landed(landed.rename(columns=_STORAGE_TO_LANDED))
 
 
 # ---------------------------------------------------------------------
 # Cálculo (comum ao treino e à serving)
 # ---------------------------------------------------------------------
+#
+# Em duas fases, para a serving poder guardar a primeira entre pedidos:
+#   prepare_landed(landed)                 -> caro: fusos, grupos, ordenação, somas cumulativas
+#   features_from_prepared(queries, prep)  -> barato: só os voos a prever
+# history_features(queries, landed) faz as duas seguidas (treino e testes).
+
+
+@dataclass(frozen=True)
+class _Rolling:
+    """Aterragens de um agrupamento ordenadas por (grupo, chegada), com somas cumulativas."""
+    keys: np.ndarray                 # grupo * _SCALE + chegada (UTC), ordenado
+    cums: dict[str, np.ndarray]      # valor -> [0, somas cumulativas...] (float64)
+
+
+@dataclass(frozen=True)
+class PreparedHistory:
+    """Voos aterrados prontos a consultar. Imutável: a serving troca-o inteiro, nunca o altera."""
+    n_landed: int
+    groups: dict[str, tuple[List[pd.Index], _Rolling]]   # prefixo -> (códigos das chaves, aterragens)
+    hour: _Rolling                                        # DEPHOUR_MEANDELAY_ALL
+    orig_day_keys: pd.Index                               # aeroporto * 100000 + dia
+    orig_day: _Rolling                                    # ORIG_PCT_DELAYED_TODAY/YESTERDAY
+
 
 def history_features(queries: pd.DataFrame, landed: pd.DataFrame) -> pd.DataFrame:
     """
     queries: QUERY_COLUMNS; landed: LANDED_COLUMNS (nomes do treino).
     Devolve as HISTORY_FEATURES (float32) com o índice de queries.
     """
+    return features_from_prepared(queries, prepare_landed(landed))
+
+
+def prepare_landed(landed: pd.DataFrame) -> Optional[PreparedHistory]:
+    """Voos aterrados (LANDED_COLUMNS) -> PreparedHistory. Vazio -> None."""
     if landed.empty:
-        return _all_nan(queries.index)
+        return None
 
-    q_dates, l_dates = _dates(queries), _dates(landed)
-    q_dep = _sched_dep_utc(q_dates, queries['CRSDEPTIME'], queries['ORIGIN'])
+    l_dates = _dates(landed)
     l_dep = _sched_dep_utc(l_dates, landed['CRSDEPTIME'], landed['ORIGIN'])
-
     delay = landed['ARRDELAY'].to_numpy(dtype='float32')
     target = pd.to_numeric(landed['TARGET']).to_numpy(dtype='float64')
     # chegada real = partida prevista + tempo de voo previsto + atraso à chegada
@@ -116,11 +148,36 @@ def history_features(queries: pd.DataFrame, landed: pd.DataFrame) -> pd.DataFram
     l_arr = np.maximum(l_arr, l_dep)
 
     values = {'severe': (target == 2).astype('float32'), 'delay': delay}
+    groups = {}
+    for prefix, group_cols, _ in HISTORY_GROUPS:
+        keys = _keys(landed, group_cols)
+        codes = [pd.Index(pd.unique(keys[c].dropna())) for c in group_cols]
+        groups[prefix] = (codes, _build_rolling(values, _lookup(codes, keys, group_cols), l_arr))
+
+    l_hour = _hhmm(landed['CRSDEPTIME']) // 100
+    hour = _build_rolling({'delay': delay}, l_hour, l_arr)
+
+    l_key = _numeric(landed['ORIGINAIRPORTID']) * 100_000 + _days(l_dates)
+    day_keys = pd.Index(pd.unique(l_key[~np.isnan(l_key)]))
+    delayed = (target >= 1).astype('float32')
+    orig_day = _build_rolling({'delayed': delayed}, _index_of(day_keys, l_key), l_arr)
+
+    return PreparedHistory(len(landed), groups, hour, day_keys, orig_day)
+
+
+def features_from_prepared(queries: pd.DataFrame, prepared: Optional[PreparedHistory]) -> pd.DataFrame:
+    """Features das consultas (QUERY_COLUMNS) com um PreparedHistory. None -> tudo NaN."""
+    if prepared is None:
+        return _all_nan(queries.index)
+
+    q_dates = _dates(queries)
+    q_dep = _sched_dep_utc(q_dates, queries['CRSDEPTIME'], queries['ORIGIN'])
 
     cols: dict[str, np.ndarray] = {}
     for prefix, group_cols, windows in HISTORY_GROUPS:
-        l_gid, q_gid = _group_ids(landed, queries, group_cols)
-        rolled = _rolling_landed(values, l_gid, l_arr, q_gid, q_dep, windows)
+        codes, rolling = prepared.groups[prefix]
+        q_gid = _lookup(codes, _keys(queries, group_cols), group_cols)
+        rolled = _query_rolling(rolling, q_gid, q_dep, windows)
         means = {}
         for w in windows:
             sev_sum, cnt = rolled['severe'][w]
@@ -135,55 +192,51 @@ def history_features(queries: pd.DataFrame, landed: pd.DataFrame) -> pd.DataFram
 
     # Atraso médio de todos os voos aterrados com a mesma hora de partida prevista (expanding)
     q_hour = _hhmm(queries['CRSDEPTIME']) // 100
-    l_hour = _hhmm(landed['CRSDEPTIME']) // 100
-    rolled = _rolling_landed({'delay': delay}, l_hour, l_arr, q_hour, q_dep, [None])
+    rolled = _query_rolling(prepared.hour, q_hour, q_dep, [None])
     cols['DEPHOUR_MEANDELAY_ALL'] = _safe_ratio(*rolled['delay'][None])
 
     # % de voos com atraso (TARGET >= 1) aterrados, do mesmo aeroporto, no dia do voo / no anterior
-    delayed = (target >= 1).astype('float32')
-    l_key = _numeric(landed['ORIGINAIRPORTID']) * 100_000 + _days(l_dates)
     q_key = _numeric(queries['ORIGINAIRPORTID']) * 100_000 + _days(q_dates)
-    _, ids = np.unique(np.concatenate([l_key, q_key, q_key - 1]), return_inverse=True)
-    ids = ids.astype('float64')
-    ids[np.isnan(np.concatenate([l_key, q_key, q_key - 1]))] = np.nan
-    n_l, n_q = len(landed), len(queries)
-    l_id, q_today, q_yesterday = ids[:n_l], ids[n_l:n_l + n_q], ids[n_l + n_q:]
-    for suffix, q_id in [('TODAY', q_today), ('YESTERDAY', q_yesterday)]:
-        rolled = _rolling_landed({'delayed': delayed}, l_id, l_arr, q_id, q_dep, [None])
+    for suffix, key in [('TODAY', q_key), ('YESTERDAY', q_key - 1)]:
+        q_id = _index_of(prepared.orig_day_keys, key)
+        rolled = _query_rolling(prepared.orig_day, q_id, q_dep, [None])
         cols[f'ORIG_PCT_DELAYED_{suffix}'] = 100 * _safe_ratio(*rolled['delayed'][None])
 
     return pd.DataFrame({name: cols[name].astype(np.float32) for name in HISTORY_FEATURES},
                         index=queries.index)
 
 
-def _rolling_landed(
-    values: dict[str, np.ndarray],
-    l_gid: np.ndarray, l_arr: np.ndarray,
-    q_gid: np.ndarray, q_dep: np.ndarray,
-    windows: List[Optional[int]],
-) -> dict[str, dict[Optional[int], tuple[np.ndarray, np.ndarray]]]:
+def _build_rolling(values: dict[str, np.ndarray], l_gid: np.ndarray, l_arr: np.ndarray) -> _Rolling:
     """
-    Para cada consulta e janela w: (soma, nº de voos) dos últimos w voos aterrados do grupo
-    q_gid com chegada estritamente antes de q_dep. w = None -> todos (expanding).
-    Mesmo algoritmo do preprocessing: aterragens ordenadas por (grupo, chegada), somas
-    cumulativas e um searchsorted por consulta. As somas são em float64 (no preprocessing
-    v2-v8 eram float32, o que perde precisão nas somas dos atrasos com milhões de voos).
+    Aterragens ordenadas por (grupo, chegada) e somas cumulativas de cada valor.
+    Voos sem grupo ou sem chegada conhecida ficam fora. As somas são em float64 (no
+    preprocessing v2-v8 eram float32, o que perde precisão com milhões de voos).
     """
     keep = ~np.isnan(l_arr) & ~np.isnan(l_gid)
     l_gid, l_arr = l_gid[keep], l_arr[keep]
     order = np.lexsort((l_arr, l_gid))
-    l_key = l_gid[order] * _SCALE + l_arr[order]
+    cums = {name: np.concatenate([[0.0], np.cumsum(vals[keep][order], dtype='float64')])
+            for name, vals in values.items()}
+    return _Rolling(l_gid[order] * _SCALE + l_arr[order], cums)
 
+
+def _query_rolling(
+    rolling: _Rolling, q_gid: np.ndarray, q_dep: np.ndarray, windows: List[Optional[int]],
+) -> dict[str, dict[Optional[int], tuple[np.ndarray, np.ndarray]]]:
+    """
+    Para cada consulta e janela w: (soma, nº de voos) dos últimos w voos aterrados do grupo
+    q_gid com chegada estritamente antes de q_dep. w = None -> todos (expanding).
+    Mesmo algoritmo do preprocessing: um searchsorted por consulta nas aterragens ordenadas.
+    """
     valid = ~np.isnan(q_gid) & ~np.isnan(q_dep)
     q_gid0 = np.where(valid, q_gid, 0.0)
-    group_start = np.searchsorted(l_key, q_gid0 * _SCALE, side='left')
-    n_landed = np.searchsorted(l_key, q_gid0 * _SCALE + np.where(valid, q_dep, 0.0), side='left')
-    # consulta sem grupo ou sem hora de partida conhecida -> nenhum voo
+    group_start = np.searchsorted(rolling.keys, q_gid0 * _SCALE, side='left')
+    n_landed = np.searchsorted(rolling.keys, q_gid0 * _SCALE + np.where(valid, q_dep, 0.0), side='left')
+    # consulta sem grupo (ou grupo sem aterragens) ou sem hora de partida -> nenhum voo
     n_landed = np.where(valid, n_landed, group_start)
 
     result: dict[str, dict[Optional[int], tuple[np.ndarray, np.ndarray]]] = {}
-    for name, vals in values.items():
-        cum = np.concatenate([[0.0], np.cumsum(vals[keep][order], dtype='float64')])
+    for name, cum in rolling.cums.items():
         result[name] = {}
         for w in windows:
             lo = group_start if w is None else np.maximum(n_landed - w, group_start)
@@ -191,12 +244,21 @@ def _rolling_landed(
     return result
 
 
-def _group_ids(landed: pd.DataFrame, queries: pd.DataFrame, cols: List[str]) -> tuple[np.ndarray, np.ndarray]:
-    """Ids de grupo comuns ao histórico e às consultas (NaN se faltar alguma chave)."""
-    keys = pd.concat([_keys(landed, cols), _keys(queries, cols)], ignore_index=True)
-    ids = keys.groupby(cols, sort=False, dropna=False).ngroup().to_numpy(dtype='float64')
-    ids[keys.isna().any(axis=1).to_numpy()] = np.nan
-    return ids[:len(landed)], ids[len(landed):]
+def _lookup(codes: List[pd.Index], keys: pd.DataFrame, cols: List[str]) -> np.ndarray:
+    """
+    Id de grupo de cada linha: combina a posição de cada chave nos códigos do histórico.
+    Chave em falta ou que não existe no histórico -> NaN (grupo sem aterragens).
+    """
+    ids = np.zeros(len(keys))
+    for idx, c in zip(codes, cols):
+        ids = ids * (len(idx) + 1) + _index_of(idx, keys[c].to_numpy())
+    return ids
+
+
+def _index_of(idx: pd.Index, values: np.ndarray) -> np.ndarray:
+    pos = idx.get_indexer(values).astype('float64')
+    pos[pos < 0] = np.nan
+    return pos
 
 
 def _keys(df: pd.DataFrame, cols: List[str]) -> pd.DataFrame:

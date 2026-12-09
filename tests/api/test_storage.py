@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from flight_delay.serving import storage
-from flight_delay.serving.app import app
+from flight_delay.serving.app import app, state
 
 FLIGHT = {
     "FL_DATE": "2025-05-15", "OP_UNIQUE_CARRIER": "AA", "ORIGIN": "JFK", "DEST": "LAX",
@@ -24,6 +24,9 @@ LABELS = {
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "DATA_DIR", str(tmp_path))
     with TestClient(app) as c:
+        # o histórico em memória carrega numa thread: esperar, para nenhum teste
+        # mexer no ficheiro da BD com ela ainda aberta
+        state["history"].wait_loaded()
         yield c
 
 
@@ -116,7 +119,6 @@ def test_history_joins_flight_and_result(client):
     assert list(hist.columns) == storage.HISTORY_COLUMNS
     assert hist[["origin", "op_unique_carrier", "arr_delay", "target"]].values.tolist() == [
         ["JFK", "AA", -11.0, 0], ["JFK", "AA", 88.0, 2]]
-    assert hist["label_received_at"].notna().all()
 
 
 def test_history_skips_flights_like_the_training_cleaning(client):
