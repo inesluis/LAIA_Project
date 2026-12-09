@@ -46,8 +46,9 @@ groups:
         annotations:
           summary: "Previsões ou labels não gravadas em {{ $labels.env }}"
       - alert: SemPedidosLive
-        expr: sum by (env) (increase(flights_predicted_total{env="production", mode="live"}[1h])) == 0
-        for: 40m  # o live chega de 30 em 30 minutos
+        # o live chega aos pares, com intervalos que já chegaram às 2h30: só dispara ao fim de 3h30
+        expr: sum by (env) (increase(flights_predicted_total{env="production", mode="live"}[3h])) == 0
+        for: 30m
         annotations:
           summary: "A produção não responde a pedidos live há muito tempo"
       - alert: PrevisoesSemVariedade
@@ -80,6 +81,12 @@ groups:
         expr: flights_feature_psi > 0.25
         annotations:
           summary: "{{ $labels.feature }} mudou muito face à referência em {{ $labels.env }} (PSI > 0,25)"
+      - alert: LabelsEmFalta
+        # medido a 6/12: das previsões de há 12 a 36 h, 0 % ficaram sem label
+        expr: flights_unlabelled_share > 0.10
+        for: 1h
+        annotations:
+          summary: "Mais de 10 % das previsões de há 12 a 36 h continuam sem label em {{ $labels.env }}: o F1 pode estar desatualizado"
       - alert: ExportadorEmBaixo
         expr: up{job="flight-exporter"} == 0
         for: 10m

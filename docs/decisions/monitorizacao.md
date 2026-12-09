@@ -18,7 +18,7 @@ Automaticamente, pelo workflow `.github/workflows/04_monitoring.yml`, no runner 
 
 ### Exportador de qualidade e drift
 
-Corre na **VM2** (contentor `api-exporter`, porta 9101), porque lê o `monitoring.db` do volume da API de produção. É arrancado pelo workflow `.github/workflows/02_continuous_deployment.yml` em cada deploy de produção, com a mesma imagem da API (`python -m flight_delay.monitoring.exporter`). De 5 em 5 minutos calcula o macro-F1 (global, por companhia e por origem) e o PSI das entradas; o Prometheus da VM1 vai buscar os valores.
+Corre na **VM2** (contentor `api-exporter`, porta 9101), porque lê o `monitoring.db` do volume da API de produção. É arrancado pelo workflow `.github/workflows/02_continuous_deployment.yml` em cada deploy de produção, com a mesma imagem da API (`python -m flight_delay.monitoring.exporter`). De 5 em 5 minutos calcula o macro-F1 (global, por companhia e por origem) e o PSI das entradas (hora de partida, distância, companhia e origem, face aos dois primeiros dias de produção), além do F1 dos últimos 7 dias, da referência «responder sempre on_time» e da parte das previsões de há 12 a 36 h ainda sem label; o Prometheus da VM1 vai buscar os valores.
 
 ## Razões
 

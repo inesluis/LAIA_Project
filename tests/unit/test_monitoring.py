@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from flight_delay.monitoring.data import DAILY, confusion_counts
-from flight_delay.monitoring.drift import psi, psi_level
+from flight_delay.monitoring.drift import psi, psi_categories, psi_level
 from flight_delay.monitoring.quality import CLASSES, macro_f1_from_counts
 from flight_delay.serving.storage import TABLES
 
@@ -35,6 +35,27 @@ def test_psi_ignora_nan_e_trata_vazios():
     assert psi([1, 2, 3, np.nan] * 10, [1, 2, 3] * 10) < 0.1
     assert np.isnan(psi([], [1, 2]))
     assert np.isnan(psi([5, 5, 5], [1, 2]))  # referência constante
+
+
+def categorias(**contagens):
+    return pd.Series(contagens, dtype="float64")
+
+
+def test_psi_categorias_conta_feita_a_mao():
+    # AA 20 -> 35 %, DL 20 -> 10 %, UA 20 -> 15 %, resto igual: 0,15*ln(1,75) + 0,10*ln(2) + 0,05*ln(4/3)
+    antes = categorias(AA=20, DL=20, UA=20, WN=40)
+    agora = categorias(AA=35, DL=10, UA=15, WN=40)
+    assert psi_categories(antes, agora) == pytest.approx(0.15 * np.log(1.75) + 0.10 * np.log(2) + 0.05 * np.log(4 / 3))
+    assert psi_categories(antes, antes) == 0
+    assert psi_categories(antes, agora * 7) == pytest.approx(psi_categories(antes, agora))  # só contam as proporções
+
+
+def test_psi_categorias_valor_novo_faz_subir_e_raros_juntam_se():
+    antes = categorias(AA=50, DL=50)
+    assert psi_categories(antes, categorias(AA=30, DL=30, ZZ=40)) > 0.25  # companhia nova com peso
+    ruido = psi_categories(categorias(AA=500, DL=500, X1=1), categorias(AA=500, DL=500, X2=1))
+    assert ruido < 0.01  # dois valores raros diferentes juntam-se em «outros»
+    assert np.isnan(psi_categories(antes, categorias()))
 
 
 def test_psi_level():
