@@ -54,6 +54,10 @@ def test_f1_do_dia_completo_global_e_por_companhia(con, path):
     assert value("flights_recall", classe="moderate_delay") == 0.0  # nenhum atraso moderado apanhado
     assert value("flights_precision", classe="moderate_delay") is None  # nunca previu essa classe
     assert value("flights_macro_f1_flights", scope="global", group="all") == 45
+    # sempre on_time: 25 dos 45 voos são on_time; o dia aparece também na evolução diária
+    share = 25 / 45
+    assert value("flights_macro_f1_baseline", scope="global") == pytest.approx(2 * share / (1 + share) / 3)
+    assert value("flights_macro_f1_daily", day="2026-12-01") == value("flights_macro_f1", scope="global", group="all")
     assert value("flights_quality_window_start_seconds") == utc(2026, 12, 1).timestamp()
     assert value("flights_exporter_last_success_seconds") == utc(2026, 12, 3, 0).timestamp()
 
@@ -73,6 +77,27 @@ def test_psi_detecta_deslocamento_face_a_referencia(con, path):
     con.commit()
     refresh(path, now=utc(2026, 12, 3, 18), reference_days=1)
     assert value("flights_feature_psi", feature="DISTANCE") > 0.25
+
+
+def test_psi_de_companhia_e_origem(con, path):
+    add(con, 100, utc(2026, 12, 1, 10), carrier="AA", tag="a")  # referência: 1/12 só AA
+    add(con, 100, utc(2026, 12, 3, 10), carrier="ZZ", tag="b")  # últimas 24 h: só uma companhia nova
+    con.commit()
+    refresh(path, now=utc(2026, 12, 3, 18), reference_days=1)
+    assert value("flights_feature_psi", feature="OP_UNIQUE_CARRIER") > 0.25
+    assert value("flights_feature_psi", feature="ORIGIN") == pytest.approx(0, abs=1e-9)  # sempre JFK
+    assert value("flights_feature_psi", feature="CRS_ELAPSED_TIME") is None  # já não se vigia
+
+
+def test_previsoes_sem_label_ha_mais_de_12_horas(con, path):
+    add(con, 30, utc(2026, 12, 1, 10))  # com label
+    for i in range(10):  # sem label
+        con.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?)",
+                    (f"x{i}", 0, "live", utc(2026, 12, 1, 11).isoformat(), "m", "{}", "on_time"))
+    con.commit()
+    refresh(path, now=utc(2026, 12, 2, 12))  # a janela é 1/12 00:00 a 2/12 00:00
+    assert value("flights_unlabelled", janela="12-36 h") == 10
+    assert value("flights_unlabelled_share", janela="12-36 h") == pytest.approx(10 / 40)
 
 
 def test_psi_sem_um_dia_depois_da_referencia_nao_publica(con, path):

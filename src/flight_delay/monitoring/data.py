@@ -36,7 +36,7 @@ def confusion_counts(db_path, mode="live", window=HOURLY, group=None):
     return df
 
 
-FEATURES = ("DISTANCE", "CRS_DEP_TIME", "CRS_ELAPSED_TIME")  # campos numéricos do voo vigiados no drift
+FEATURES = ("DISTANCE", "CRS_DEP_TIME")  # campos numéricos do voo vigiados no drift (os de texto são os GROUPS)
 
 
 def _connect(db_path):
@@ -70,3 +70,26 @@ def feature_values(db_path, field, start, end, mode="live"):
                     WHERE p.mode = ? AND p.received_at >= ? AND p.received_at < ?"""
         rows = db.execute(query, (mode, start.isoformat(), end.isoformat())).fetchall()
     return [r[0] for r in rows if r[0] is not None]
+
+
+def category_counts(db_path, field, start, end, mode="live"):
+    """Quantos voos há por valor de um campo de texto do voo (companhia, origem), nas previsões entre `start` e `end`."""
+    if field not in GROUPS:
+        raise ValueError(f"field tem de ser um de {GROUPS}")
+    with closing(_connect(db_path)) as db:
+        value, join = _flight_field(db, field)
+        query = f"""SELECT COALESCE({value}, '?') AS grupo, COUNT(*) FROM predictions p {join}
+                    WHERE p.mode = ? AND p.received_at >= ? AND p.received_at < ? GROUP BY grupo"""
+        rows = db.execute(query, (mode, start.isoformat(), end.isoformat())).fetchall()
+    return pd.Series(dict(rows), dtype="float64")
+
+
+def unlabelled(db_path, start, end, mode="live"):
+    """(previsões, previsões sem label) entre `start` e `end`."""
+    with closing(_connect(db_path)) as db:
+        total, missing = db.execute("""
+            SELECT COUNT(*), COALESCE(SUM(l.request_id IS NULL), 0) FROM predictions p
+            LEFT JOIN labels l ON l.request_id = p.request_id AND l.position = p.position
+            WHERE p.mode = ? AND p.received_at >= ? AND p.received_at < ?""",
+            (mode, start.isoformat(), end.isoformat())).fetchone()
+    return total, missing

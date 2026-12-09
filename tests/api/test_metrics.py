@@ -92,4 +92,4 @@ def test_storage_error_is_counted(client, monkeypatch, tmp_path):
     monkeypatch.setattr(storage.sqlite3, "connect", broken)
     before = value("storage_errors_total")
     assert client.post("/classify", json=CLASSIFY).status_code == 200
-    assert value("storage_errors_total") == before + 1
+    assert value("storage_errors_total") == before + 2  # ler o histórico e gravar

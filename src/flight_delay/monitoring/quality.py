@@ -23,6 +23,12 @@ def macro_f1_from_counts(counts, min_support=30):
     return pd.DataFrame(rows, columns=[*keys, "n", "macro_f1"])
 
 
+def always_on_time_f1(counts):
+    """macro-F1 de responder sempre on_time: a referência que o modelo tem de bater."""
+    share = counts.loc[counts.label == "on_time", "n"].sum() / counts["n"].sum()
+    return float(2 * share / (1 + share) / 3)  # só a classe on_time tem F1 > 0
+
+
 def class_metrics(counts):
     """Precisão e recall de cada classe, somando todas as linhas de `counts`.
     {classe: (precisão, recall)}; NaN quando a classe não tem previsões (ou não tem voos reais)."""
