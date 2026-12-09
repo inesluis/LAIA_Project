@@ -29,9 +29,10 @@ VALID_LABELS = {"on_time", "moderate_delay", "severe_delay"}
 # Target do treino: 0/1/2 -> rótulos pedidos pelos docentes. Texto passa tal e qual.
 # shortcut: só inteiros ("0"), não floats ("0.0"); alargar se o modelo devolver floats.
 NUMERIC_TO_LABEL = {"0": "on_time", "1": "moderate_delay", "2": "severe_delay"}
-# Dias de histórico lidos da BD em cada pedido: chegam para as janelas de 50 voos
-# e para o "hoje/ontem" das features de contexto.
-HISTORY_DAYS = 30
+# Dias de histórico lidos da BD em cada pedido. 7 dias cobrem o "hoje/ontem" das
+# features de contexto e quase todas as janelas de 50 voos; rotas pouco voadas
+# ficam com janela incompleta. Trade-off pela latência do /classify (30 dias ~5-7 s).
+HISTORY_DAYS = 7
 state = {}
 
 @asynccontextmanager
