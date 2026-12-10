@@ -1,0 +1,140 @@
+<mxfile host="65bd71144e">
+    <diagram id="arquitetura" name="Arquitetura">
+        <mxGraphModel dx="621" dy="646" grid="1" gridSize="5" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="880" pageHeight="760" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="grp_github" parent="1" style="rounded=1;arcSize=4;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontSize=16;fontStyle=1;fillColor=#f4f7fc;strokeColor=#6c8ebf;strokeWidth=1.5;" value="GitHub" vertex="1">
+                    <mxGeometry height="140" width="820" y="80" as="geometry"/>
+                </mxCell>
+                <mxCell id="grp_vm3" parent="1" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontSize=16;fillColor=#fffbee;strokeColor=#d6b656;strokeWidth=1.5;" value="&lt;b&gt;VM3&lt;/b&gt; · 10.6.0.65&lt;br&gt;labels: staging, training" vertex="1">
+                    <mxGeometry height="390" width="220" y="270" as="geometry"/>
+                </mxCell>
+                <mxCell id="grp_vm1" parent="1" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontSize=16;fillColor=#f4faf2;strokeColor=#82b366;strokeWidth=1.5;" value="&lt;b&gt;VM1&lt;/b&gt; · 10.6.0.80&lt;br&gt;label: tracking" vertex="1">
+                    <mxGeometry height="390" width="220" x="300" y="270" as="geometry"/>
+                </mxCell>
+                <mxCell id="grp_vm2" parent="1" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontSize=16;fillColor=#fdf3f3;strokeColor=#b85450;strokeWidth=1.5;" value="&lt;b&gt;VM2&lt;/b&gt; · 10.17.0.196&lt;br&gt;label: model-serving" vertex="1">
+                    <mxGeometry height="375" width="220" x="600" y="270" as="geometry"/>
+                </mxCell>
+                <mxCell id="pc" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#f5f5f5;strokeColor=#666666;" value="PC de desenvolvimento" vertex="1">
+                    <mxGeometry height="55" width="190" x="45" as="geometry"/>
+                </mxCell>
+                <mxCell id="aval" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#f5f5f5;strokeColor=#666666;" value="Servidor de avaliação&lt;br&gt;(docente)" vertex="1">
+                    <mxGeometry height="60" width="190" x="615" y="690" as="geometry"/>
+                </mxCell>
+                <mxCell id="repo" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;Repositório&lt;/b&gt;&lt;br&gt;feature/* → dev → main" vertex="1">
+                    <mxGeometry height="85" width="190" x="45" y="115" as="geometry"/>
+                </mxCell>
+                <mxCell id="gha" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;GitHub Actions&lt;/b&gt;&lt;br&gt;lint, testes, build,&lt;br&gt;teste de fumo" vertex="1">
+                    <mxGeometry height="85" width="190" x="315" y="115" as="geometry"/>
+                </mxCell>
+                <mxCell id="ghcr" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=10;fontSize=17;fillColor=#dae8fc;strokeColor=#6c8ebf;" value="&lt;b&gt;GHCR&lt;/b&gt;&lt;br&gt;imagens da API&lt;br&gt;(etiqueta = SHA)" vertex="1">
+                    <mxGeometry height="95" width="190" x="615" y="110" as="geometry"/>
+                </mxCell>
+                <mxCell id="stg" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;api-staging :8001&lt;/b&gt;&lt;br&gt;branch dev" vertex="1">
+                    <mxGeometry height="70" width="190" x="15" y="345" as="geometry"/>
+                </mxCell>
+                <mxCell id="train" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#fff2cc;strokeColor=#d6b656;dashed=1;" value="&lt;b&gt;Treino&lt;/b&gt;&lt;br&gt;workflow 05&lt;br&gt;(inativo)" vertex="1">
+                    <mxGeometry height="80" width="190" x="15" y="440" as="geometry"/>
+                </mxCell>
+                <mxCell id="prom" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;Prometheus :9090&lt;/b&gt;&lt;br&gt;métricas e alertas" vertex="1">
+                    <mxGeometry height="60" width="190" x="315" y="325" as="geometry"/>
+                </mxCell>
+                <mxCell id="graf" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;Grafana :3000&lt;/b&gt;&lt;br&gt;(túnel SSH)" vertex="1">
+                    <mxGeometry height="60" width="190" x="315" y="420" as="geometry"/>
+                </mxCell>
+                <mxCell id="mlflow" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=10;fontSize=17;fillColor=#d5e8d4;strokeColor=#82b366;" value="&lt;b&gt;MLflow :5000&lt;/b&gt;&lt;br&gt;experiências e&lt;br&gt;Model Registry" vertex="1">
+                    <mxGeometry height="100" width="190" x="315" y="505" as="geometry"/>
+                </mxCell>
+                <mxCell id="exp" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;exportador :9101&lt;/b&gt;&lt;br&gt;macro-F1 e drift" vertex="1">
+                    <mxGeometry height="60" width="190" x="615" y="320" as="geometry"/>
+                </mxCell>
+                <mxCell id="db" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=10;fontSize=17;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;monitoring.db&lt;/b&gt;&lt;br&gt;previsões e labels" vertex="1">
+                    <mxGeometry height="80" width="190" x="615" y="415" as="geometry"/>
+                </mxCell>
+                <mxCell id="prod" parent="1" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=17;fillColor=#f8cecc;strokeColor=#b85450;" value="&lt;b&gt;api-prod :8080&lt;/b&gt;&lt;br&gt;branch main" vertex="1">
+                    <mxGeometry height="70" width="190" x="615" y="540" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_pc_repo" edge="1" parent="1" source="pc" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;" target="repo" value="push / PR">
+                    <mxGeometry relative="1" x="-0.5" as="geometry">
+                        <mxPoint as="offset"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_repo_gha" edge="1" parent="1" source="repo" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;" target="gha" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_gha_ghcr" edge="1" parent="1" source="gha" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#f4f7fc;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;" target="ghcr" value="após&lt;br&gt;merge">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_ghcr_stg" edge="1" parent="1" source="ghcr" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0.841;entryY=0.128;entryDx=0;entryDy=0;entryPerimeter=0;" target="grp_vm3" value="deploy (dev)">
+                    <mxGeometry relative="1" x="0.0489" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="710" y="240"/>
+                            <mxPoint x="185" y="240"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_ghcr_prod" edge="1" parent="1" source="ghcr" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitPerimeter=0;entryX=1;entryY=0.5;entryPerimeter=0;" target="prod" value="deploy&lt;br&gt;(main)">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="850" y="157.5"/>
+                            <mxPoint x="850" y="575"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_mlflow_stg" edge="1" parent="1" source="mlflow" style="edgeStyle=none;html=1;startArrow=block;startFill=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=0;exitY=0.35;exitPerimeter=0;entryX=0.995;entryY=0.676;entryPerimeter=0;entryDx=0;entryDy=0;" target="stg" value="modelo /&lt;br&gt;alias&lt;br&gt;staging">
+                    <mxGeometry relative="1" x="-0.0044" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="260" y="540"/>
+                            <mxPoint x="260" y="392.32"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_train_mlflow" edge="1" parent="1" source="train" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;dashed=1;fontSize=15;labelBackgroundColor=#fffbee;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0;entryY=0.75;entryPerimeter=0;" target="mlflow" value="regista versão">
+                    <mxGeometry relative="1" x="-0.283" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="110" y="580"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_mlflow_prod" edge="1" parent="1" source="mlflow" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=1;exitY=0.7;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;" target="prod" value="modelo">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_prod_db" edge="1" parent="1" source="prod" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;exitX=0.5;exitY=0;exitPerimeter=0;entryX=0.5;entryY=1;entryPerimeter=0;" target="db" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_db_exp" edge="1" parent="1" source="db" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;exitX=0.5;exitY=0;exitPerimeter=0;entryX=0.5;entryY=1;entryPerimeter=0;" target="exp" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_aval_prod" edge="1" parent="1" source="aval" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;fontSize=15;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;exitPerimeter=0;entryX=0.5;entryY=1;entryPerimeter=0;" target="prod" value="POST /classify">
+                    <mxGeometry relative="1" x="-0.375" as="geometry">
+                        <mxPoint as="offset"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_prom_graf" edge="1" parent="1" source="prom" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;dashed=1;strokeColor=#555555;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;" target="graf" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_prom_stg" edge="1" parent="1" source="prom" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;dashed=1;strokeColor=#555555;fontSize=15;labelBackgroundColor=#ffffff;exitX=0;exitY=0.35;exitPerimeter=0;entryX=1;entryY=0.357;entryPerimeter=0;exitDx=0;exitDy=0;" target="stg" value="scrape">
+                    <mxGeometry relative="1" x="-0.0681" y="-18" as="geometry">
+                        <mxPoint y="1" as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="255" y="346"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_prom_exp" edge="1" parent="1" source="prom" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;dashed=1;strokeColor=#555555;fontSize=15;labelBackgroundColor=#ffffff;exitX=0.99;exitY=0.339;exitPerimeter=0;entryX=0.018;entryY=0.422;entryPerimeter=0;exitDx=0;exitDy=0;entryDx=0;entryDy=0;" target="exp" value="scrape">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_prom_prod" edge="1" parent="1" source="prom" style="edgeStyle=none;html=1;endArrow=block;endFill=1;strokeWidth=1.5;dashed=1;strokeColor=#555555;fontSize=15;labelBackgroundColor=#ffffff;exitX=0.998;exitY=0.663;exitPerimeter=0;entryX=0;entryY=0.21;entryPerimeter=0;exitDx=0;exitDy=0;" target="prod" value="scrape">
+                    <mxGeometry relative="1" x="-0.004" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="565" y="365"/>
+                            <mxPoint x="565" y="555"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>
