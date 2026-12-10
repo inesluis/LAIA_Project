@@ -28,29 +28,9 @@ A métrica principal é o **macro-F1**: as classes são muito desbalanceadas (ce
 
 ## 1. Visão geral
 
-```mermaid
-flowchart LR
-    LB["Leaderboard<br/>(/classify, /labels)"] --> PROD
-    subgraph VM2["VM2 · produção"]
-        PROD["API de produção :8080"] --> DB[("SQLite<br/>monitoring.db")]
-        EXP["Exportador<br/>de qualidade :9101"] --> DB
-    end
-    subgraph VM3["VM3 · staging"]
-        STG["API de staging :8001"]
-    end
-    subgraph VM1["VM1 · plataforma"]
-        MLF["MLflow :5000<br/>(Model Registry)"]
-        PROM["Prometheus"] --> GRAF["Grafana"]
-    end
-    TRAIN["Treino<br/>(PC / contentor)"] --> MLF
-    MLF -- "carrega o modelo no arranque" --> PROD
-    MLF -- "carrega o modelo no arranque" --> STG
-    PROM -. recolhe .-> PROD
-    PROM -. recolhe .-> STG
-    PROM -. recolhe .-> EXP
-    GH["GitHub Actions<br/>(runners nas VMs)"] -- deploy --> PROD
-    GH -- deploy --> STG
-```
+![Arquitetura do sistema](docs/architecture/diagrama-arquitetura.png)
+
+*Arquitetura: o código segue de `feature/*` para `dev` e `main`; o GitHub Actions testa, constrói a imagem e faz o deploy em staging (VM3) e produção (VM2). O MLflow e a monitorização estão na VM1.*
 
 - **Treino**: scripts em `src/flight_delay/training/`. Cada execução regista parâmetros, métricas e o *pipeline* completo (pré-processamento + modelo) no MLflow.
 - **Serviço**: API FastAPI que carrega o modelo do MLflow no arranque, calcula as features pedidas pela assinatura do modelo e guarda previsões e resultados reais numa base SQLite, para a monitorização.
