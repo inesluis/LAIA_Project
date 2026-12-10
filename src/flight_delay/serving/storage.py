@@ -76,7 +76,7 @@ CREATE INDEX IF NOT EXISTS ix_flights_mode_date ON flights (mode, fl_date);
 
 # Colunas devolvidas pelo load_history (histórico para as features)
 HISTORY_COLUMNS = [
-    "request_id", "position", "mode", "label_received_at",
+    "request_id", "position",
     "fl_date", "origin", "dest", "origin_airport_id", "dest_airport_id", "op_unique_carrier",
     "crs_dep_time", "crs_elapsed_time", "arr_delay", "target",
 ]
@@ -179,9 +179,10 @@ def save_labels(request_id, mode, labels, outcomes):
     _write(work)
 
 
-def load_history(mode, since):
+def load_history(mode, since, request_id=None):
     # Voos com resultado conhecido de um mode, com data (FL_DATE) >= since (date ou
-    # "AAAA-MM-DD"), para as features de histórico.
+    # "AAAA-MM-DD"), para as features de histórico. Com request_id, só os desse pedido
+    # (a cache do histórico acrescenta assim os voos de cada /labels).
     # - Filtra pela data dos voos e não pelo relógio: a sandbox pode usar datas antigas.
     # - Aplica as regras do clean_flight_data do treino: fora ficam os voos cancelados ou
     #   desviados, sem ARR_DELAY, sem tempo de voo válido ou com chegada antes da partida.
@@ -190,18 +191,30 @@ def load_history(mode, since):
     # (o /classify prevê na mesma, com as features de histórico a NaN).
     if not mode or not os.path.isdir(DATA_DIR):
         return pd.DataFrame(columns=HISTORY_COLUMNS)
+    where, params = "f.mode = ? AND f.fl_date >= ?", [mode, str(since)]
+    if request_id is not None:
+        where, params = where + " AND f.request_id = ?", params + [request_id]
     with closing(_connect()) as db:
-        return pd.read_sql_query("""
-            SELECT f.request_id, f.position, f.mode, l.received_at AS label_received_at,
+        return pd.read_sql_query(f"""
+            SELECT f.request_id, f.position,
                    f.fl_date, f.origin, f.dest, f.origin_airport_id, f.dest_airport_id,
                    f.op_unique_carrier, f.crs_dep_time, f.crs_elapsed_time, o.arr_delay,
                    CASE WHEN o.arr_delay < 15 THEN 0 WHEN o.arr_delay < 60 THEN 1 ELSE 2 END AS target
             FROM flights f
             JOIN outcomes o USING (request_id, position)
             JOIN labels l USING (request_id, position)
-            WHERE f.mode = ? AND f.fl_date >= ?
+            WHERE {where}
               AND COALESCE(o.cancelled, 0) != 1 AND COALESCE(o.diverted, 0) != 1
               AND o.arr_delay IS NOT NULL
               AND f.crs_elapsed_time > 0
               AND o.arr_delay + f.crs_elapsed_time >= 0""",
-            db, params=(mode, str(since)))
+            db, params=params)
+
+
+def latest_flight_date(mode):
+    # Data (FL_DATE, "AAAA-MM-DD") do voo mais recente pedido num mode, ou None se não houver.
+    # Usa o índice (mode, fl_date): não lê a tabela. Os erros sobem, como no load_history.
+    if not mode or not os.path.isdir(DATA_DIR):
+        return None
+    with closing(_connect()) as db:
+        return db.execute("SELECT MAX(fl_date) FROM flights WHERE mode = ?", (mode,)).fetchone()[0]

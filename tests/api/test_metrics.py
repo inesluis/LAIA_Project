@@ -68,7 +68,8 @@ def test_errors_are_counted_as_500(client, monkeypatch, break_it):
     if break_it == "model":
         monkeypatch.setitem(state, "model", type("Boom", (), {"predict": boom})())
     else:
-        monkeypatch.setattr("flight_delay.serving.app.save_predictions", boom)
+        # fora do try do /classify e antes da resposta (o save_predictions corre depois dela)
+        monkeypatch.setattr("flight_delay.serving.app.metrics.count_classes", boom)
     before = value("api_requests_total", endpoint="/classify", status="500")
     assert client.post("/classify", json=CLASSIFY).status_code == 500
     assert value("api_requests_total", endpoint="/classify", status="500") == before + 1
