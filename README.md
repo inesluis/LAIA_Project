@@ -217,4 +217,5 @@ tests/               testes da API e unitários
 - [`docs/decisions/promocao_modelos.md`](docs/decisions/promocao_modelos.md): staging automático, promoção manual e recuperação.
 - [`docs/decisions/columns_not_used.txt`](docs/decisions/columns_not_used.txt): colunas descartadas e porquê.
 - [`docs/report/`](docs/report/): notas de pré-processamento, afinação e treino.
+- [`docs/setup-vm-runner.md`](docs/setup-vm-runner.md): configuração das VMs, do Docker e dos *runners* do GitHub Actions.
 - [`docs/workflows/05_training_vm3.yml`](docs/workflows/05_training_vm3.yml): exemplo (inativo) de treino em CI.
