@@ -1,5 +1,5 @@
 Criação docs: 17/11
-Ultima atualização: 01/12
+Ultima atualização: 10/12
 
 ## V1
 
@@ -45,3 +45,38 @@ Alterações face à V4:
 
 Alterações face à V5:
 - Única diferença: usa o preprocessing_v6 (V5 + interações entre colunas) e o best_params_v6.json.
+
+## V7
+
+Alterações face à V6:
+- Usa o preprocessing_v7 (features e encoding iguais aos da V4) e o best_params_v7.json, que tem também o class_weight_alpha (0.675).
+- O modelo é treinado com pesos por classe: pipeline.fit(X_train, y_train, classifier__sample_weight=class_sample_weights(y_train, alpha)). Os pesos são calculados só com as frequências do treino e passados só ao classificador; o pipeline guardado não depende deles e o modelo registado prevê da mesma forma que os anteriores.
+- O class_weight_alpha, tal como o smooth, é separado dos parâmetros do XGBoost e fica registado no MLflow junto com os outros.
+- Resultados no teste cego (2.º semestre de 2023): F1-macro 0.4600 (igual ao CV), accuracy 0.766, recall/precisão on_time 0.892/0.858, moderate_delay 0.202/0.285, severe_delay 0.279/0.259.
+
+## train.py (treino genérico, substitui os train_v1.py ... train_v7.py)
+
+O treino deixou de ter um ficheiro por versão: o train.py treina qualquer versão, que é passada como argumento. Os train_vN.py ficam no repositório só como histórico.
+
+Uso:
+- python train.py v7 (na pasta src/flight_delay/training);
+- DATA_PATH=<caminho.parquet> python train.py v4 força outro dataset;
+- no Docker há uma só imagem para todas as versões (ENTRYPOINT python train.py, v7 por omissão): docker compose -f docker/docker-compose.train.yaml run --rm train v4.
+
+O que a versão escolhe:
+- o pré-processamento: preprocessing/preprocessing_vN.py, importado pelo nome. Se não existir, o treino falha antes de criar o que quer que seja no MLflow;
+- os parâmetros: best_params/best_params_vN.json. Exceção: a v3 usa o best_params_v2.json (BEST_PARAMS_FROM), porque não teve fine tuning próprio;
+- o dataset: dataset_completo.v2.parquet. Exceção: a v1 usa o dataset_completo.v1.parquet (DATASETS);
+- o nome do run (xgb_vN) e do modelo registado (xgboost_vN).
+
+O resto (split, pipeline, métricas e registo no MLflow) é igual para todas as versões. As diferenças entre versões que eram tratadas à mão em cada train_vN passam a ser decididas pelo conteúdo do best_params e do pré-processamento:
+- smooth: se o build_preprocessor da versão aceita smooth (v4 em diante), usa o valor do JSON, ou 'auto' se o JSON não o tiver. Se a versão não tem TargetEncoder (v1–v3) e o JSON tem smooth, o treino pára: os parâmetros não são dessa versão.
+- class_weight_alpha: com alpha > 0, treina com pesos por classe (class_sample_weights do pré-processamento). Sem alpha ou com alpha = 0, treina sem pesos, como nas v1–v6. Se o JSON tem alpha mas o pré-processamento não tem class_sample_weights, o treino pára.
+- Os dois são retirados dos parâmetros do XGBoost (NON_XGB_PARAMS) e registados no MLflow com os restantes.
+
+MLflow:
+- MLFLOW_TRACKING_URI é obrigatória: sem ela o treino falha, em vez de gravar numa pasta mlruns/ local sem avisar.
+- Experiência por omissão: flight_delay_prediction (nos train_v2–v7 era flight-delay-prediction). Pode ser alterada com MLFLOW_EXPERIMENT_NAME.
+- Os artefactos são enviados para o servidor (mlflow-artifacts:/). Se a experiência existente guardar artefactos num caminho local, usa-se (ou cria-se) <nome>_remote. Se a experiência estiver apagada (no lixo do MLflow), o treino pára com aviso.
+
+Memória: o dataset é carregado diretamente na chamada ao train(), sem ficar guardado numa variável. Assim o del df dentro do train() liberta mesmo os ~2–3 GB do dataset original durante o treino.
