@@ -3,6 +3,8 @@ Treino final de qualquer versão do modelo (substitui os train_v1.py ... train_v
 
 A versão escolhe o pré-processamento (preprocessing/preprocessing_<versão>.py), o ficheiro de
 best_params e o dataset. O resto do treino (split, pipeline, métricas, MLflow) é igual para todas.
+Se o best_params tiver on_time_threshold (v8 em diante), o limiar da classe 0 fica dentro do
+pipeline (threshold_model.py): o modelo registado e as métricas principais já o aplicam.
 
 Uso:  python train.py v7
       DATA_PATH=<caminho.parquet> python train.py v4   (força outro dataset)
@@ -32,7 +34,12 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
+# Módulo de topo (como o preprocessing.*): o pickle do modelo referencia
+# threshold_model.OnTimeThresholdClassifier, e o ficheiro vai com o modelo (code_paths)
+from threshold_model import OnTimeThresholdClassifier
+
 BASE_DIR = Path(__file__).resolve().parent
+THRESHOLD_MODEL_FILE = BASE_DIR / "threshold_model.py"
 
 # Localmente lê <raiz>/.env. No Docker o .env não entra na imagem (.dockerignore) e as
 # variáveis vêm do env_file do compose; o load_dotenv não sobrepõe variáveis já definidas.
@@ -52,7 +59,7 @@ DEFAULT_DATASET = "dataset_completo.v2.parquet"
 # Parâmetros do best_params que não são do XGBoost
 SMOOTH = "smooth"  # do TargetEncoder (pré-processamento v4 em diante)
 CLASS_WEIGHT_ALPHA = "class_weight_alpha"  # expoente dos pesos por classe (v7)
-ON_TIME_THRESHOLD = "on_time_threshold"  # limiar de confiança da classe 0 (v8)
+ON_TIME_THRESHOLD = "on_time_threshold"  # limiar da classe 0, aplicado dentro do pipeline (v8)
 NON_XGB_PARAMS = {SMOOTH, CLASS_WEIGHT_ALPHA, ON_TIME_THRESHOLD}
 
 
@@ -261,39 +268,26 @@ def class_percentages(y) -> dict:
     return {str(cls): round(float(pct), 2) for cls, pct in percentages.items()}
 
 
-def predict_with_threshold(proba: np.ndarray, threshold: float) -> np.ndarray:
-    """on_time (0) só se P(0) >= limiar; senão a classe de atraso (1 ou 2) mais provável."""
-    return np.where(proba[:, 0] >= threshold, 0, 1 + proba[:, 1:].argmax(axis=1))
-
-
-def log_threshold_metrics(pipeline: Pipeline, X_test, y_test, threshold: float) -> None:
-    """Métricas de teste com a regra do limiar, com o prefixo thr_ (as métricas sem prefixo
-    continuam a ser com argmax, comparáveis com as versões anteriores). O modelo guardado
-    continua a prever por argmax: o limiar aplica-se fora dele (ex.: na API)."""
-    if list(pipeline.classes_) != [0, 1, 2]:
-        raise ValueError(f"Classes inesperadas no modelo: {list(pipeline.classes_)}")
-    y_pred = predict_with_threshold(pipeline.predict_proba(X_test), threshold)
+def log_argmax_metrics(pipeline: Pipeline, X_test, y_test) -> None:
+    """Só nas versões com limiar: F1, recall e precisão com argmax (prefixo argmax_), para
+    comparar com as v1-v7 e ver o efeito do limiar. As métricas sem prefixo são as do
+    modelo registado, ou seja, com o limiar."""
+    y_pred = pipeline.predict_proba(X_test).argmax(axis=1)
 
     recall = recall_score(y_test, y_pred, average=None, zero_division=0)
     precision = precision_score(y_test, y_pred, average=None, zero_division=0)
     f1 = f1_score(y_test, y_pred, average="macro")
 
-    mlflow.log_metric("thr_accuracy", accuracy_score(y_test, y_pred))
-    mlflow.log_metric("thr_f1_macro", f1)
-    # Fração dos voos de teste em que se prevê "a horas" (a precisão desses é thr_precision_ontime)
-    mlflow.log_metric("thr_coverage_ontime", float(np.mean(y_pred == 0)))
+    mlflow.log_metric("argmax_accuracy", accuracy_score(y_test, y_pred))
+    mlflow.log_metric("argmax_f1_macro", f1)
     for i, name in enumerate(("ontime", "moderate_delay", "severe_delay")):
-        mlflow.log_metric(f"thr_recall_{name}", recall[i])
-        mlflow.log_metric(f"thr_precision_{name}", precision[i])
-    mlflow.log_dict(
-        classification_report(y_test, y_pred, output_dict=True),
-        "classification_report_threshold.json",
-    )
+        mlflow.log_metric(f"argmax_recall_{name}", recall[i])
+        mlflow.log_metric(f"argmax_precision_{name}", precision[i])
     mlflow.log_dict(
         {"confusion_matrix": confusion_matrix(y_test, y_pred).tolist()},
-        "confusion_matrix_threshold.json",
+        "confusion_matrix_argmax.json",
     )
-    print(f"F1 Macro com limiar {threshold}: {f1:.4f}")
+    print(f"F1 Macro com argmax (sem limiar): {f1:.4f}")
 
 
 def train(
@@ -325,6 +319,10 @@ def train(
         num_class=3,
         n_jobs=-1,
     )
+    # v8 em diante: limiar da classe 0 dentro do pipeline (o modelo registado já o aplica)
+    threshold = best_params.get(ON_TIME_THRESHOLD)
+    if threshold is not None:
+        model = OnTimeThresholdClassifier(model, threshold=threshold)
 
     # pipeline completo
     pipeline = Pipeline(
@@ -341,7 +339,7 @@ def train(
             # treino
             pipeline.fit(X_train, y_train, **fit_kwargs(pp, best_params, y_train))
 
-            # previsão
+            # previsão (com o limiar, se a versão o tiver)
             y_pred = pipeline.predict(X_test)
 
             # métricas
@@ -386,10 +384,10 @@ def train(
                 {"confusion_matrix": cm.tolist()}, "confusion_matrix.json"
             )
 
-            # v8: métricas também com o limiar de confiança da classe 0 (se o JSON o tiver)
-            threshold = best_params.get(ON_TIME_THRESHOLD)
             if threshold is not None:
-                log_threshold_metrics(pipeline, X_test, y_test, threshold)
+                # Fração dos voos de teste em que se prevê "a horas" (a precisão desses é precision_ontime)
+                mlflow.log_metric("coverage_ontime", float(np.mean(y_pred == 0)))
+                log_argmax_metrics(pipeline, X_test, y_test)
 
             sample = X_train.sample(100, random_state=42)
             signature = infer_signature(sample, pipeline.predict(sample))
@@ -400,6 +398,9 @@ def train(
                 registered_model_name=f"xgboost_{version}",
                 signature=signature,
                 input_example=X_train.head(3),
+                # O pickle referencia threshold_model.OnTimeThresholdClassifier: o ficheiro
+                # vai com o modelo e o MLflow põe-no no sys.path ao carregar
+                code_paths=[str(THRESHOLD_MODEL_FILE)] if threshold is not None else None,
             )
 
             print(f"Accuracy: {accuracy:.4f}")
