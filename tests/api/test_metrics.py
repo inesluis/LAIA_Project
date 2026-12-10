@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
+from flight_delay.serving import app as app_module
 from flight_delay.serving import storage
 from flight_delay.serving.app import app, state
 
@@ -90,6 +91,7 @@ def test_storage_error_is_counted(client, monkeypatch, tmp_path):
 
     monkeypatch.setattr(storage, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(storage.sqlite3, "connect", broken)
+    monkeypatch.setattr(app_module, "USE_HISTORY", True)  # com False só falha a gravação
     before = value("storage_errors_total")
     assert client.post("/classify", json=CLASSIFY).status_code == 200
     assert value("storage_errors_total") == before + 2  # ler o histórico e gravar

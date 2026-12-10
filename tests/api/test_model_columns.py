@@ -98,6 +98,32 @@ def test_sandbox_does_not_read_history(client, monkeypatch):
     assert app.metrics.STORAGE_ERRORS._value.get() == errors
 
 
+def test_live_without_history_does_not_read_db(client, monkeypatch):
+    def no_history(*args, **kwargs):
+        raise AssertionError("USE_HISTORY=False: a BD não devia ser lida")
+    monkeypatch.setattr(app, "load_history", no_history)
+    monkeypatch.setattr(app, "USE_HISTORY", False)
+    errors = app.metrics.STORAGE_ERRORS._value.get()
+    app.state["model"], app.state["schema"] = SpyModel(), schema(V7)
+    r = client.post("/classify", json={"mode": "live", "instances": [LEADERBOARD_FLIGHT]})
+    assert r.status_code == 200
+    assert app.state["model"].df[HISTORY_FEATURES].isna().all().all()
+    assert app.metrics.STORAGE_ERRORS._value.get() == errors
+
+
+def test_live_with_history_reads_db(client, monkeypatch):
+    calls = []
+    def fake_load(mode, since):
+        calls.append(mode)
+        return None
+    monkeypatch.setattr(app, "load_history", fake_load)
+    monkeypatch.setattr(app, "USE_HISTORY", True)
+    app.state["model"], app.state["schema"] = SpyModel(), schema(V7)
+    r = client.post("/classify", json={"mode": "live", "instances": [LEADERBOARD_FLIGHT]})
+    assert r.status_code == 200
+    assert calls == ["live"]
+
+
 def test_v6_gets_interactions(client):
     r, spy = classify(client, V6, [LEADERBOARD_FLIGHT])
     assert r.status_code == 200
