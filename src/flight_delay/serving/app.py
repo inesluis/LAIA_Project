@@ -32,6 +32,11 @@ NUMERIC_TO_LABEL = {"0": "on_time", "1": "moderate_delay", "2": "severe_delay"}
 # Dias de histórico lidos da BD em cada pedido: chegam para as janelas de 50 voos
 # e para o "hoje/ontem" das features de contexto.
 HISTORY_DAYS = 30
+# No leaderboard as labels de um dia só chegam depois de o dia acabar, por isso o histórico
+# lido da BD está sempre desatualizado e o v7 prevê "severe" a mais (ver relatório, replay
+# sobre 27 lotes: F1 0,264 com histórico contra 0,342 sem). False = features de histórico
+# a NaN, como na sandbox. Para voltar ao comportamento anterior: True.
+USE_HISTORY = False
 state = {}
 
 @asynccontextmanager
@@ -84,9 +89,10 @@ def history_features(df: pd.DataFrame, mode) -> pd.DataFrame:
     # - histórico separado por mode (a sandbox nunca entra no live); sem mode -> sem histórico;
     # - devolve o mesmo índice do df: nenhum voo é apagado nem reordenado.
     queries = history_queries(df)  # chaves de grupo + partida prevista em UTC
-    if mode == "sandbox":
-        # Não conta para o ranking e a BD tem a mesma amostra repetida milhares de vezes:
-        # lê-la toda levava 48 s (o limite do leaderboard é 30 s). Continua a ser guardada.
+    if mode == "sandbox" or not USE_HISTORY:
+        # Sandbox: não conta para o ranking e a BD tem a mesma amostra repetida milhares de
+        # vezes: lê-la toda levava 48 s (o limite do leaderboard é 30 s). Continua a ser guardada.
+        # Live com USE_HISTORY=False: ver o comentário de USE_HISTORY.
         return compute_history(queries, None)
     try:
         # desde HISTORY_DAYS antes do voo mais antigo do pedido (datas dos voos, não o relógio)

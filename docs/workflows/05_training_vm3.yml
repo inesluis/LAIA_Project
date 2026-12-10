@@ -1,0 +1,60 @@
+# Exemplo para o relatório. Guardar em docs/workflows/ para ficar inativo.
+# Na arquitetura proposta, a VM3 treina e o MLflow da VM1 guarda o modelo.
+name: Treino de um modelo na VM3
+
+on:
+  workflow_dispatch:
+    inputs:
+      variante:
+        description: Variante do modelo a treinar
+        required: true
+        type: choice
+        default: v7
+        options: [v1, v2, v3, v4, v5, v6, v7]
+
+permissions:
+  contents: read
+
+jobs:
+  treino:
+    runs-on: [self-hosted, training]  # Label do runner da VM3
+    environment: staging
+    env:
+      VARIANTE: ${{ inputs.variante }}
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      # Pasta persistente da VM3 com os Parquets, fora da pasta de checkout.
+      TRAIN_DATA_DIR: ${{ vars.TRAIN_DATA_DIR }}
+
+    steps:
+      - name: Obter o código do projeto
+        uses: actions/checkout@v7
+
+      - name: Preparar o treino e verificar os dados da variante
+        shell: bash
+        run: |
+          set -eu
+          : "${MLFLOW_TRACKING_URI:?Configura o endereço do MLflow da VM1}"
+          : "${TRAIN_DATA_DIR:?Configura o caminho absoluto dos datasets na VM3}"
+          case "$VARIANTE" in
+            v1) dataset=dataset_completo.v1.parquet ;;
+            v[2-7]) dataset=dataset_completo.v2.parquet ;;
+            *) echo "Variante desconhecida: $VARIANTE" >&2; exit 1 ;;
+          esac
+          if [[ "$TRAIN_DATA_DIR" != /* || ! -r "$TRAIN_DATA_DIR/$dataset" ]]; then
+            echo "Verifica o caminho e as permissões de leitura de $dataset na VM3." >&2
+            exit 1
+          fi
+          # O Compose de treino lê o .env na raiz do checkout.
+          umask 077
+          printf 'MLFLOW_TRACKING_URI=%s\n' "$MLFLOW_TRACKING_URI" > .env
+          echo "DATA_PATH=/datasets/$dataset" >> "$GITHUB_ENV"
+
+      - name: Construir a imagem de treino
+        run: docker compose -f docker/docker-compose.train.yaml build train
+
+      - name: Treinar e registar a versão no MLflow da VM1
+        run: |
+          docker compose -f docker/docker-compose.train.yaml run --rm \
+            --volume "$TRAIN_DATA_DIR:/datasets:ro" \
+            -e DATA_PATH="$DATA_PATH" train "$VARIANTE"
+          # O entrypoint executa train.py. O workflow 03 avalia depois a versão para staging.

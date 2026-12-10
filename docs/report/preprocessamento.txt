@@ -1,5 +1,5 @@
 Criação docs: 17/11
-Ultima atualização: 06/12
+Ultima atualização: 10/12
 
 ## V1
 
@@ -99,6 +99,17 @@ Alterações face à V5:
 
 INTERACTION_FEATURES: List[str] = [ 'ROUTE', 'AIRLINE_ORIG', 'AIRLINE_DEST', 'AIRLINE_DEPHOUR', 'ORIG_MONTH', 'ORIG_DEPHOUR', 'DEST_ARRHOUR' ]
 TARGET_ENCODED_FEATURES: List[str] = [ 'ORIGINAIRPORTID', 'DESTAIRPORTID', 'ORIGINCITYMARKETID', 'DESTCITYMARKETID' ] + INTERACTION_FEATURES
+
+
+## V7
+
+Alterações face à V6:
+- Features e encoding voltam a ser iguais aos da V4 (TargetEncoder em todas as categóricas, sem interações). A V4, a V5 e a V6 empataram no fine tuning e a V4 é a mais simples e a mais leve.
+- Única novidade: a função class_sample_weights(y, alpha), que dá a cada amostra um peso para compensar o desbalanceamento das classes:
+    - peso da classe c = (1 / (K * freq_c))^alpha, com K = 3 classes e freq_c a frequência de c no y recebido (só o y de treino, para não usar informação da validação/teste);
+    - alpha = 0 -> todos os pesos 1 (igual à V4); alpha = 1 -> 'balanced' do scikit-learn; valores intermédios -> compensação parcial (o alpha é otimizado no finetune_v7);
+    - os pesos são normalizados para média 1, para a soma dos pesos (usada pelo XGBoost no min_child_weight e na regularização) ser sempre igual ao nº de amostras.
+- A função só é usada no fit (sample_weight) e não faz parte do pipeline guardado: no serving a V7 recebe exatamente as mesmas colunas que a V4.
 
 
 ## Serving das V1-V7 (features calculadas na API)

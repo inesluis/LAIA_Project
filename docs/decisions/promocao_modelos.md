@@ -16,19 +16,19 @@ Um treino local regista o modelo e as métricas na VM1. O GitHub Actions consult
 
 ## 2. Onde corre cada componente
 
-| Máquina | Label atual do runner | Serviços e endereço |
+| Máquina | Labels do runner | Serviços e endereço |
 |---|---|---|
 | VM1 | `tracking` | MLflow em `10.6.0.80:5000`, Prometheus e Grafana dos dois ambientes |
 | VM2 | `model-serving` | API de produção em `10.17.0.196:8080`, volume `api-prod-data` |
-| VM3 | `monitoring` | API de staging em `10.6.0.65:8001`, volume `api-staging-data` e estrutura de treino |
+| VM3 | `staging`, `training` | API de staging em `10.6.0.65:8001`, volume `api-staging-data` e estrutura de treino |
 
-A label `monitoring` é o nome histórico do runner da VM3. O Prometheus e o Grafana correm na VM1. Os treinos podem continuar a correr nos computadores da equipa, desde que consigam registar as runs no MLflow da VM1.
+O runner da VM3 chama-se `monitoring` (nome que vem de uma proposta inicial), mas os workflows escolhem-no pelas labels `staging` e `training`. O Prometheus e o Grafana correm na VM1. Os treinos podem continuar a correr nos computadores da equipa, desde que consigam registar as runs no MLflow da VM1.
 
 ### Quando acontece a atualização
 
 - **Primeira instalação.** Definir `MLFLOW_TRACKING_URI=http://10.6.0.80:5000` no ambiente de staging e fazer deploy de `dev`. O seletor descobre as versões mesmo sem `MODEL_URI`. Se definido, esse URI numérico serve para desempatar na ausência de modelo em serviço ou de alias. Sem qualquer configuração de MLflow nem modelo anterior, um deploy de código ainda permite o modelo de demonstração.
 - **Atualização automática.** O workflow 03 tem um agendamento para os minutos 07, 22, 37 e 52 de cada hora. O treino pode terminar em qualquer computador. Na próxima execução, o runner consulta o MLflow sem um novo push nem intervenção do colega. Pode haver atrasos no GitHub Actions. Não existe uma ligação direta entre o fim do treino e o início do job.
-- **Ativação.** O ficheiro 03 e o 02 que ele chama têm de chegar à branch predefinida do GitHub. Se for `main`, ter apenas o merge em `dev` ainda não ativa o agendamento. É necessário que o ambiente `staging` permita a execução a partir da branch predefinida sem aprovação manual. Confirmar também que o runner `monitoring` está online e que a imagem instalada pelo CI já contém os comandos `rank`, `probe` e `confirm`.
+- **Ativação.** O ficheiro 03 e o 02 que ele chama têm de chegar à branch predefinida do GitHub. Se for `main`, ter apenas o merge em `dev` ainda não ativa o agendamento. É necessário que o ambiente `staging` permita a execução a partir da branch predefinida sem aprovação manual. Confirmar também que o runner da VM3 (label `staging`) está online e que a imagem instalada pelo CI já contém os comandos `rank`, `probe` e `confirm`.
 - **Execução antecipada.** Em Actions → Atualizar modelo de staging → Run workflow, selecionar `dev`. O botão serve para testar ou antecipar uma verificação.
 - **Separação do código e do modelo.** Uma atualização periódica usa o ID da imagem do contentor `api-staging` na VM3. Mesmo que o agendamento seja executado a partir de `main`, não instala a imagem de produção. Sem melhoria compatível, a API continua a correr sem reinício. Num push para `dev`, a imagem de código é nova, por isso a API é atualizada mesmo que continue a servir o mesmo modelo.
 
@@ -114,7 +114,7 @@ A instalação da monitorização continua no workflow 04, na VM1. Quando o PR c
 
 ### Antes de fazer merge em dev
 
-- [ ] **Infraestrutura** — confirmar o runner `monitoring` na VM3, com Docker, Bash, Python 3, curl e acesso ao GHCR. Verificar que um contentor da VM3 consegue aceder ao MLflow e aos artefactos da VM1.
+- [ ] **Infraestrutura** — confirmar o runner da VM3 (label `staging`), com Docker, Bash, Python 3, curl e acesso ao GHCR. Verificar que um contentor da VM3 consegue aceder ao MLflow e aos artefactos da VM1.
 - [ ] **Treino e serving** — conferir as três métricas e a compatibilidade das dependências de pelo menos uma versão.
 - [ ] **CI/CD** — em **Settings → Environments → staging**, configurar `MLFLOW_TRACKING_URI`. Confirmar a imagem instalada e o URI efetivo no endpoint `/metrics`.
 - [ ] **Equipa** — rever o impacto dos pesos de 50%, 25% e 25% antes de aprovar produção.
