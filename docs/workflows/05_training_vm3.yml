@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   treino:
-    runs-on: [self-hosted, monitoring]  # Label do runner da VM3
+    runs-on: [self-hosted, training]  # Label do runner da VM3
     environment: staging
     env:
       VARIANTE: ${{ inputs.variante }}

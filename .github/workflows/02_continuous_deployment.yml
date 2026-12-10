@@ -34,7 +34,7 @@ jobs:
     name: Deploy (${{ inputs.environment }})
     runs-on:
       - self-hosted
-      - ${{ inputs.environment == 'staging' && 'monitoring' || 'model-serving' }}
+      - ${{ inputs.environment == 'staging' && 'staging' || 'model-serving' }}
     environment: ${{ inputs.environment }}  # variáveis próprias de cada ambiente (ex.: MODEL_URI)
 
     # Um deploy de cada vez por ambiente; o seguinte espera na fila.
