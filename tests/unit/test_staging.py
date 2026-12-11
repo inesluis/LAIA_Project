@@ -72,12 +72,12 @@ class StagingTests(unittest.TestCase):
         self.add(0.60, 0.40, 0.85)
         self.assertEqual(self.choose(), "models:/xgboost_v1/3")
 
-    def test_precision_has_double_the_weight_of_f1_or_recall(self):
-        # A média simples escolheria a V7 (0,69 vs. 0,68).
-        # Com 50% na precisão, a V8 ganha (0,72 vs. 0,6975).
-        self.add(0.75, 0.60, 0.72, name="xgboost_v7")
-        self.add(0.68, 0.52, 0.84, name="xgboost_v8")
-        self.assertEqual(self.choose(), "models:/xgboost_v8/1")
+    def test_f1_has_double_the_weight_of_precision_and_recall(self):
+        # Com mais 0,04 de F1, a candidata ganha se a perda combinada for inferior a 0,08.
+        self.add(0.64, 0.36, 0.75)
+        self.assertEqual(self.choose(), "models:/xgboost_v1/1")
+        self.add(0.64, 0.36, 0.77)
+        self.assertEqual(self.choose(), "models:/xgboost_v1/3")
 
     def test_precision_is_not_the_only_criterion(self):
         self.add(0.30, 0.20, 0.95)

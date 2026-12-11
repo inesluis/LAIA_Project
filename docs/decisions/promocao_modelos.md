@@ -60,7 +60,7 @@ Cada variante de treino pode usar um nome próprio no registo. O MLflow mantém 
 
 1. **`registry()`** percorre todas as páginas de `search_model_versions` sem filtrar pelo nome. Inclui versões antigas e novas, por exemplo `xgboost_v8`, `xgboost_v100` e `random_forest`. Cada referência segue o formato `models:/nome/versão`, com versão inteira positiva. Nomes com separadores de URI, aspas duplas, barras invertidas ou caracteres de controlo são ignorados com aviso. Só entram modelos registados, não basta existir uma run de treino.
 2. **`scores()`** lê apenas os metadados e as métricas do MLflow. A versão deve estar `READY`, com run ativa e `FINISHED`. Exige três valores entre 0 e 1. Ignora versões incompletas, mesmo quando se trata da V1 anterior. Uma indisponibilidade do servidor interrompe a seleção.
-3. **`rank()`** ordena todas as versões válidas por pontuação decrescente, sem arredondamento adicional. Calcula `0,50 × precision_ontime + 0,25 × f1_macro + 0,25 × recall_severe_delay`. A precisão indica a fração de voos realmente pontuais entre os classificados como pontuais. Uma descida numa métrica pode ser compensada por outras.
+3. **`rank()`** ordena todas as versões válidas por pontuação decrescente, sem arredondamento adicional. Calcula `0,50 × f1_macro + 0,25 × precision_ontime + 0,25 × recall_severe_delay`. A precisão indica a fração de voos realmente pontuais entre os classificados como pontuais. Uma descida numa métrica pode ser compensada por outras.
 4. Em empate prefere a versão da VM3, na ausência desta o alias `staging` ou, por último, a referência inicial. Desempata as restantes pelo URI. Se houver vários aliases de staging ou divergência entre o alias e a versão em serviço, conferir `/metrics` e corrigir o registo antes de repetir.
 5. Os ficheiros de treino e de avaliação, o número de linhas, a matriz de confusão e a versão do scikit-learn não filtram a lista. A ordenação inclui alternativas empatadas e de menor pontuação. Numa verificação periódica com a mesma imagem, quando chega à versão já em execução, o workflow mantém o serviço sem o reiniciar. Num deploy de código testa também a versão anterior se chegar a ela.
 6. **`probe()`** abre a API num processo isolado com o modelo candidato. Usa o carregamento real de `app.py`, os schemas e a função de `/classify` com dois voos. Não publica uma porta nem monta o volume de dados. Se falhar, o workflow tenta a próxima candidata sem parar a API ativa.
@@ -70,11 +70,11 @@ Cada variante de treino pode usar um nome próprio no registo. O MLflow mantém 
 
 | Modelo | Precisão on_time | F1 macro | Recall grave | Pontuação |
 |---|---:|---:|---:|---:|
-| `xgboost_v1/1` | 0,90 | 0,65 | 0,55 | 0,750 |
-| `xgboost_v8/1` | 0,84 | 0,68 | 0,52 | 0,720 |
-| `xgboost_v7/1` | 0,72 | 0,75 | 0,60 | 0,6975 |
+| `xgboost_v1/1` | 0,90 | 0,65 | 0,55 | 0,6875 |
+| `xgboost_v8/1` | 0,84 | 0,68 | 0,52 | 0,6800 |
+| `xgboost_v7/1` | 0,72 | 0,75 | 0,60 | 0,7050 |
 
-No deploy de uma imagem nova, se a V1 falhar ao carregar, a V8 fica em primeiro lugar entre as alternativas. Se passar os testes, recebe o alias. Se falhar no teste temporário, segue-se a V7. Sem versões elegíveis ou sem qualquer previsão válida, o workflow falha antes de substituir o serviço. Uma falha nos testes HTTP após a troca aciona o rollback.
+No deploy de uma imagem nova, se a V7 falhar ao carregar, a V1 fica em primeiro lugar entre as alternativas. Se passar os testes, recebe o alias. Se falhar no teste temporário, segue-se a V8. Sem versões elegíveis ou sem qualquer previsão válida, o workflow falha antes de substituir o serviço. Uma falha nos testes HTTP após a troca aciona o rollback.
 
 **Âmbito do registo.** A seleção assume que este Registry é da equipa e que existe um único alias `staging` entre os modelos considerados. Se existirem vários, a operação para antes de alterar os aliases. Só a equipa de confiança deve poder registar modelos nesta instância. Validar as métricas não garante que um artefacto seja seguro para carregar.
 
@@ -117,7 +117,7 @@ A instalação da monitorização continua no workflow 04, na VM1. Quando o PR c
 - [ ] **Infraestrutura** — confirmar o runner da VM3 (label `staging`), com Docker, Bash, Python 3, curl e acesso ao GHCR. Verificar que um contentor da VM3 consegue aceder ao MLflow e aos artefactos da VM1.
 - [ ] **Treino e serving** — conferir as três métricas e a compatibilidade das dependências de pelo menos uma versão.
 - [ ] **CI/CD** — em **Settings → Environments → staging**, configurar `MLFLOW_TRACKING_URI`. Confirmar a imagem instalada e o URI efetivo no endpoint `/metrics`.
-- [ ] **Equipa** — rever o impacto dos pesos de 50%, 25% e 25% antes de aprovar produção.
+- [ ] **Equipa** — rever o impacto dos pesos de 0,50 para F1 macro, 0,25 para precisão on_time e 0,25 para recall grave antes de aprovar produção.
 
 ### Depois do merge em dev e antes de desativar o staging antigo
 
