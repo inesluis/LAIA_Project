@@ -69,7 +69,7 @@ def rank(client, initial, live=""):
             print(f"{uri}: versão, run ou métricas inválidas ou em falta.", file=sys.stderr)
             continue
         f1, recall, precision = values
-        score = fsum((0.50 * precision, 0.25 * f1, 0.25 * recall))
+        score = fsum((0.50 * f1, 0.25 * precision, 0.25 * recall))
         print(f"{uri}: {dict(zip(METRICS, values))} pontuação={score}", file=sys.stderr)
         ranked.append((score, uri))
 

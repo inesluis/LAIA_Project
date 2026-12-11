@@ -139,7 +139,7 @@ O treino lê um ficheiro `.env` na raiz (não versionado) com as variáveis do M
 | v7 | Features da v4 + pesos por classe no treino (melhor macro-F1 de teste) |
 
 - Cada versão regista-se no MLflow como `xgboost_vN`; `models:/xgboost_v7/1` é a versão 1 dessa família.
-- **Staging**: o workflow 03 compara as versões elegíveis (`0,50 × precision_ontime + 0,25 × macro-F1 + 0,25 × recall_severe`), testa-as num contentor temporário e atribui o alias `staging` à melhor que funcione.
+- **Staging**: o workflow 03 compara as versões elegíveis (`0,50 × f1_macro + 0,25 × precision_ontime + 0,25 × recall_severe_delay`), testa-as num contentor temporário e atribui o alias `staging` à melhor que funcione.
 - **Produção**: a promoção é **manual**. A equipa atribui o alias `champion` no MLflow e fixa um `MODEL_URI` numérico no ambiente `production` do GitHub. Detalhes e procedimento de recuperação em [`docs/decisions/promocao_modelos.md`](docs/decisions/promocao_modelos.md).
 
 ## 6. CI/CD
